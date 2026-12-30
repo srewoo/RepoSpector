@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mergeFeedback, parseFeedbackJsonl, toFeedbackJsonl, type FeedbackEntry } from '@repospector/core';
 import type { ReviewSource } from './review-source.js';
@@ -8,6 +8,24 @@ import type { ReviewSource } from './review-source.js';
 export const SHARED_FEEDBACK = '.RepoSpector/feedback.jsonl';
 
 export class FeedbackError extends Error {}
+
+/** Largest amount of a feedback file held in memory: thousands of entries. */
+export const MAX_FEEDBACK_BYTES = 2 * 1024 * 1024;
+
+/** The newest part of an append-only log, starting at a whole line. */
+function readTail(path: string): string {
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const length = Math.min(size, MAX_FEEDBACK_BYTES);
+    const buffer = Buffer.alloc(length);
+    readSync(fd, buffer, 0, length, size - length);
+    const text = buffer.toString('utf8');
+    return size > length ? text.slice(text.indexOf('\n') + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** This user's reactions for one repo, kept on this machine only (mode 0600 in the cache dir). */
 export class FeedbackLog {
@@ -19,7 +37,7 @@ export class FeedbackLog {
   }
 
   read(): FeedbackEntry[] {
-    return existsSync(this.path) ? parseFeedbackJsonl(readFileSync(this.path, 'utf8')) : [];
+    return existsSync(this.path) ? parseFeedbackJsonl(readTail(this.path)) : [];
   }
 
   append(entry: FeedbackEntry): void {
@@ -49,6 +67,8 @@ function assertNotLinked(root: string): void {
 export function exportFeedback(root: string, local: readonly FeedbackEntry[]): { path: string; entries: number; added: number } {
   assertNotLinked(root);
   const file = join(root, SHARED_FEEDBACK);
+  // The shared file is rewritten from what is read, so an oversize one is refused rather than cut.
+  if (existsSync(file) && statSync(file).size > MAX_FEEDBACK_BYTES) throw new FeedbackError(`${SHARED_FEEDBACK} is over ${MAX_FEEDBACK_BYTES / 1024 / 1024} MB; trim it before exporting`);
   const existing = existsSync(file) ? parseFeedbackJsonl(readFileSync(file, 'utf8')) : [];
   const merged = mergeFeedback(existing, local);
   const added = merged.length - existing.length;

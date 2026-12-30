@@ -1,28 +1,30 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { buildVerifyPrompt, foldSameCause, parseVerdicts, redactSecrets, VERIFY_PROMPT, VERIFY_PROMPT_FOLD, VERIFY_PROMPT_V2, type Verdict } from '@repospector/core';
-import { byConfidence } from '@repospector/extension/engine';
+import { byConfidence } from '@repospector/pipeline';
 import { candidateText, type BaselineFinding } from './baseline.js';
+import { calibrate, calibrationText } from './calibrate.js';
 import type { ReviewJudgement } from './judge.js';
 import { extensionRepoContext } from './ext-context.js';
-import { ClaudeCliClient } from './llm.js';
+import { clientFor } from './llm-codex.js';
+import { runSecondCheck, secondCheckText } from './second-check.js';
 import { fetchPrDiff, type MartianCase } from './martian.js';
 import { auc, topN, type RankedCase } from './ranking.js';
+import { assertSameRun, readJson, sha, writeJson } from './run-files.js';
 
 const USAGE = `usage:
   rank rerank --cases <cases.json> --from <run dir> --run <out dir> [--model claude-sonnet-5-5] [--prompt v1|v2|fold] [--context]
-  rank topn   --cases <cases.json> --run <out dir> [--judge-model claude-sonnet-4-5-20250929]
+  rank topn   --cases <cases.json> --run <out dir> [--judge-model claude-sonnet-5-5; runs judged before 2026-12-24 need claude-sonnet-4-5-20250929]
+  rank calibrate --runs <judged run dir>[,<run dir>...] [--judge-model <judge>]
+  rank second --cases <cases.json> --runs <judged run dir>[,<run dir>...] --run <out dir> [--model claude-opus-5-5 | codex:<model>]
+  rank second-report --runs <judged run dir>[,<run dir>...] --run <out dir>
 Then judge <out dir> with martian-cli (same candidate texts, so the judge cache answers it).`;
 
 const run = promisify(execFile);
-const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
-const writeJson = (p: string, v: unknown): void => writeFileSync(p, `${JSON.stringify(v, null, 2)}\n`);
-const sha = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
 type Predictions = Record<string, { findings: BaselineFinding[] | null; truncated?: boolean; error?: string }>;
 interface Rank {
@@ -63,9 +65,12 @@ async function rerank(cases: readonly MartianCase[], from: string, out: string, 
   const promptText = { v1: VERIFY_PROMPT, v2: VERIFY_PROMPT_V2, fold: VERIFY_PROMPT_FOLD }[opts.prompt];
   mkdirSync(out, { recursive: true });
   const src = sourcePredictions(from);
+  const manifest = { reviewer: `rerank of ${from}`, verifier: model, effort: 'medium', system: 'none', verifyPromptSha: sha(promptText), context: opts.context };
+  assertSameRun(out, manifest, { keys: ['reviewer', 'verifier', 'verifyPromptSha', 'context'], defaults: { context: false }, cache: 'ranks.json' });
+  writeJson(join(out, 'manifest.json'), manifest);
   const ranksPath = join(out, 'ranks.json');
   const ranks: Record<string, Rank> = existsSync(ranksPath) ? readJson(ranksPath) : {};
-  const llm = new ClaudeCliClient(4);
+  const llm = clientFor(model);
   const todo = cases.filter((c) => (src[c.id]?.findings?.length ?? 0) > 0 && !ranks[c.id]?.verdicts);
   await Promise.all(
     todo.map(async (c) => {
@@ -81,6 +86,14 @@ async function rerank(cases: readonly MartianCase[], from: string, out: string, 
       console.log(`${verdicts ? 'ok ' : 'ERR'} ${c.id} ${findings.length} findings`);
     }),
   );
+  const folded = writeRanked(cases, src, ranks, out);
+  writeJson(join(out, 'manifest.json'), { ...manifest, folded, order: 'same-cause folded, confidence desc, refuted last' });
+  console.log(`folded ${folded} same-cause finding(s)`);
+  console.log(`verifier spend: ${llm.spendText()}`);
+}
+
+/** <out>/predictions.json in ranked order, and the review order it came from. Returns how many findings were folded. */
+function writeRanked(cases: readonly MartianCase[], src: Predictions, ranks: Readonly<Record<string, Rank>>, out: string): number {
   const preds: Predictions = {};
   const reviewOrder: Record<string, string[]> = {};
   let folded = 0;
@@ -101,9 +114,7 @@ async function rerank(cases: readonly MartianCase[], from: string, out: string, 
   }
   writeJson(join(out, 'predictions.json'), preds);
   writeJson(join(out, 'review-order.json'), reviewOrder);
-  writeJson(join(out, 'manifest.json'), { reviewer: `rerank of ${from}`, verifier: model, effort: 'medium', system: 'none', verifyPromptSha: sha(promptText), context: opts.context, folded, order: 'same-cause folded, confidence desc, refuted last' });
-  console.log(`folded ${folded} same-cause finding(s)`);
-  console.log(`verifier spend (list price): $${llm.totalCostUsd.toFixed(2)} over ${llm.calls} calls`);
+  return folded;
 }
 
 function topnReport(cases: readonly MartianCase[], out: string, judgeModel: string): void {
@@ -144,11 +155,28 @@ export async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
-    options: { cases: { type: 'string' }, from: { type: 'string' }, run: { type: 'string' }, model: { type: 'string', default: 'claude-sonnet-5-5' }, 'judge-model': { type: 'string', default: 'claude-sonnet-4-5-20250929' }, prompt: { type: 'string', default: 'v1' }, context: { type: 'boolean', default: false } },
+    options: { cases: { type: 'string' }, from: { type: 'string' }, run: { type: 'string' }, model: { type: 'string', default: 'claude-sonnet-5-5' }, 'judge-model': { type: 'string', default: 'claude-sonnet-5-5' }, prompt: { type: 'string', default: 'v1' }, context: { type: 'boolean', default: false }, runs: { type: 'string' } },
     strict: true,
   });
+  if (cmd === 'calibrate' && values.runs) {
+    // Free: reads judged runs already on disk. The result is what core's CALIBRATION holds.
+    console.log(calibrationText(calibrate(values.runs.split(',').filter(Boolean), values['judge-model'])));
+    return 0;
+  }
+  const runs = values.runs?.split(',').filter(Boolean) ?? [];
+  if (cmd === 'second-report' && runs.length && values.run) {
+    console.log(secondCheckText(runs, values.run, values['judge-model']));
+    return 0;
+  }
   if (!values.cases || !values.run) return (console.error(USAGE), 2);
   const all = readJson<MartianCase[]>(values.cases);
+  if (cmd === 'second' && runs.length) {
+    const llm = clientFor(values.model);
+    await runSecondCheck(all, runs, values.run, values.model, llm, values['judge-model']);
+    console.log(`second-check spend: ${llm.spendText()}`);
+    console.log(secondCheckText(runs, values.run, values['judge-model']));
+    return 0;
+  }
   if (cmd === 'rerank' && values.from) {
     const ids = new Set(Object.keys(sourcePredictions(values.from)));
     if (values.prompt !== 'v1' && values.prompt !== 'v2' && values.prompt !== 'fold') return (console.error('--prompt must be v1, v2 or fold'), 2);

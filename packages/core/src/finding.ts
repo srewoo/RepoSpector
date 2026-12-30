@@ -6,11 +6,15 @@ export const CATEGORIES = ['logic', 'security', 'concurrency', 'requirements', '
 export type Severity = (typeof SEVERITIES)[number];
 export type Category = (typeof CATEGORIES)[number];
 
-/** A repo-relative POSIX path with no traversal, no absolute or drive prefix, no backslashes. */
+/**
+ * A repo-relative POSIX path with no traversal, no absolute or drive prefix, no backslashes and no
+ * control characters (a line break in a path could forge a diff header or a prompt line). `.git` is
+ * refused in any letter case: on case-insensitive file systems `.GIT/config` is the same file.
+ */
 export function isSafeRepoPath(p: string): boolean {
   if (p.length === 0 || p.length > 500) return false;
-  if (p.startsWith('/') || p.includes('\\') || p.includes('\0') || /^[A-Za-z]:/.test(p)) return false;
-  return p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && seg !== '.git');
+  if (p.startsWith('/') || p.includes('\\') || /[\u0000-\u001f\u007f\u2028\u2029]/.test(p) || /^[A-Za-z]:/.test(p)) return false;
+  return p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && seg.toLowerCase() !== '.git');
 }
 
 const RepoPath = z.string().refine(isSafeRepoPath, 'must be a repo-relative path without ".." segments');
@@ -57,6 +61,10 @@ export const VerdictInputSchema = z
     keep: z.boolean(),
     reason: z.string().trim().min(1).max(2000),
     citation: LineRangeSchema,
+    /** 0-100: how likely a real defect the author would fix. Ranks findings; older clients omit it. */
+    confidence: z.number().int().min(0).max(100).optional(),
+    /** Display only, as in the extension. */
+    impact: z.enum(['high', 'medium', 'low']).optional(),
   })
   .strict();
 

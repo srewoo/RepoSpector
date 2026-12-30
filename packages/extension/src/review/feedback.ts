@@ -1,5 +1,5 @@
 import { feedbackEntry, type ReviewTarget } from '@repospector/core';
-import type { ReviewFinding } from '../pipeline/engine.js';
+import type { ReviewFinding } from '@repospector/pipeline';
 import type { FeedbackChoice, FeedbackRow } from '../pipeline/store.js';
 
 export const CHOICE_LABELS: Record<FeedbackChoice, string> = { useful: 'Useful', 'not-useful': 'Not useful', 'not-relevant': 'Not relevant here' };

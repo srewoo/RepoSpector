@@ -2,7 +2,7 @@ import { calledNames, definitionsText, parseUnifiedDiff, type ApiClient, type Re
 import { archivePlan, indexApiFields } from '../graph/archive.js';
 import type { GraphJob, LocateReply } from '../graph/messages.js';
 import { repoOf } from '../review/feedback.js';
-import type { RepoContext } from './engine.js';
+import type { RepoContext } from '@repospector/pipeline';
 
 /** Files read for definitions are capped: one request each, and the text is capped anyway. */
 export const MAX_CONTEXT_FILES = 30;

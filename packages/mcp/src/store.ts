@@ -1,9 +1,15 @@
 import type { CiCheck, Diagnostic, JudgeResult, LinkedIssue, PrSummary, ReviewRun } from '@repospector/core';
 import type { RememberedFindingT } from './history.js';
+import type { ReviewSession } from './pipeline/session.js';
 import type { ReviewPlan } from './plan.js';
 
 export interface StoredRun {
+  /** The older agent-run flow's state (submit_findings, verify_batch, finalize). Unused once `session` exists. */
   readonly run: ReviewRun;
+  /** The review on the shared pipeline (review_step). Set by its first call. */
+  session?: ReviewSession;
+  /** pipeline (default): review_step. agents: the older specialist-subagent tools. */
+  readonly flow?: 'pipeline' | 'agents';
   /** Replaced when issues are added (the context pack gains a page). */
   plan: ReviewPlan;
   /** Set once by finalize; post_review reads it. */

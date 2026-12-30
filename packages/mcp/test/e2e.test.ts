@@ -47,22 +47,22 @@ const offByOne = {
 };
 
 describe('MCP server', () => {
-  it('lists the tools: none destructive, only post_review reaches outside the machine', async () => {
+  it('lists the tools: only post_review is destructive and reaches outside the machine', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['export_feedback', 'finalize', 'get_agent_prompt', 'get_context', 'get_context_pack', 'get_run_state', 'plan_review', 'post_review', 'provide_files', 'provide_issues', 'provide_pr', 'record_feedback', 'skip_specialist', 'start_pr_review', 'submit_check_results', 'submit_findings', 'submit_summary', 'verify_batch'].sort(),
+      ['export_feedback', 'finalize', 'get_agent_prompt', 'get_context', 'get_context_pack', 'get_prompt', 'get_run_state', 'plan_review', 'post_review', 'provide_files', 'provide_issues', 'provide_pr', 'record_feedback', 'review_step', 'skip_specialist', 'start_pr_review', 'submit_check_results', 'submit_findings', 'submit_reply', 'submit_summary', 'verify_batch'].sort(),
     );
-    expect(tools.every((t) => t.annotations?.destructiveHint === false)).toBe(true);
+    expect(tools.filter((t) => t.annotations?.destructiveHint !== false).map((t) => t.name)).toEqual(['post_review']);
     const post = tools.find((t) => t.name === 'post_review');
-    expect(post?.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
+    expect(post?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     expect(tools.filter((t) => t.name !== 'post_review').every((t) => t.annotations?.openWorldHint === false)).toBe(true);
   });
 
   it('runs the full flow and enforces the order', async () => {
     const { call } = await connect();
 
-    const plan = await call('plan_review', {});
+    const plan = await call('plan_review', { flow: 'agents' });
     expect(plan.isError).toBe(false);
     const runId = plan.data.runId as string;
     const files = plan.data.files as { path: string }[];
@@ -118,13 +118,28 @@ describe('MCP server', () => {
     expect(state.data.stage).toBe('finalized');
   });
 
+  it('plans a single-pass review with one reviewer and its own prompt', async () => {
+    const { call } = await connect();
+    const plan = await call('plan_review', { flow: 'agents', depth: 'single' });
+    expect(plan.isError).toBe(false);
+    expect(plan.data.specialists).toEqual(['logic']);
+    expect(plan.data.singlePass).toBe(true);
+    expect(plan.data.next).toMatch(/^Single-pass review: .*get_agent_prompt\("reviewer"\).*specialist "logic"/);
+    const prompt = await call('get_agent_prompt', { name: 'reviewer' });
+    expect(prompt.data.prompt).toMatch(/Go through every changed hunk/);
+    expect(prompt.data.prompt).toMatch(/submit_findings/);
+    const standard = await call('plan_review', { flow: 'agents' });
+    expect(standard.data.singlePass).toBeUndefined();
+    expect(standard.data.next).not.toMatch(/Single-pass/);
+  });
+
   it('rejects unsafe arguments without running git', async () => {
     const { call } = await connect();
-    const bad = await call('plan_review', { base: '--output=/tmp/pwned' });
+    const bad = await call('plan_review', { flow: 'agents', base: '--output=/tmp/pwned' });
     expect(bad.isError).toBe(true);
     expect(bad.text).toMatch(/invalid ref/);
 
-    const run = await call('plan_review', {});
+    const run = await call('plan_review', { flow: 'agents' });
     const traversal = await call('submit_findings', {
       runId: run.data.runId,
       specialist: 'logic',
@@ -149,13 +164,13 @@ describe('get_context', () => {
 
   it('plan_review lists the symbols the change defines', async () => {
     const { call } = await connect(withCaller);
-    const plan = await call('plan_review');
+    const plan = await call('plan_review', { flow: 'agents' });
     expect(plan.data.changedSymbols).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'pay', change: 'defined' })]));
   });
 
   it('returns the definition with its body and the uses with surrounding lines, at the reviewed revision', async () => {
     const { call } = await connect(withCaller);
-    const plan = await call('plan_review');
+    const plan = await call('plan_review', { flow: 'agents' });
     const ctx = await call('get_context', { runId: plan.data.runId, symbol: 'total' });
     expect(ctx.isError).toBe(false);
     const defs = ctx.data.definitions as { file: string; line: number; kind: string; code: string }[];
@@ -173,7 +188,7 @@ describe('get_context', () => {
       write(root, 'src/report.py', '# total is computed elsewhere\ndef summary(rows):\n    total = len(rows)\n    return total\n');
       write(root, 'docs/notes.txt', 'total: see cart\n');
     });
-    const plan = await call('plan_review');
+    const plan = await call('plan_review', { flow: 'agents' });
     const ctx = await call('get_context', { runId: plan.data.runId, symbol: 'total' });
     const defs = ctx.data.definitions as { file: string }[];
     const uses = ctx.data.usages as { file: string; kind: string }[];
@@ -184,7 +199,7 @@ describe('get_context', () => {
 
   it('refuses a symbol that is not an identifier and an unknown run', async () => {
     const { call } = await connect();
-    const plan = await call('plan_review');
+    const plan = await call('plan_review', { flow: 'agents' });
     expect((await call('get_context', { runId: plan.data.runId, symbol: '--output=/tmp/x' })).isError).toBe(true);
     expect((await call('get_context', { runId: 'nope', symbol: 'total' })).text).toMatch(/unknown run/);
   });
@@ -199,7 +214,7 @@ describe('get_context with the stored graph', () => {
       git(root, 'commit', '-q', '-m', 'shapes');
       write(root, 'src/circle.ts', 'import { Shape } from "./shapes";\nexport class Circle extends Shape {}\n');
     });
-    const plan = await call('plan_review');
+    const plan = await call('plan_review', { flow: 'agents' });
     const ctx = await call('get_context', { runId: plan.data.runId, symbol: 'Shape' });
     expect(ctx.data.index).toBe('graph');
     expect((ctx.data.definitions as { file: string; kind: string }[]).map((d) => `${d.kind} ${d.file}`)).toEqual(['class src/shapes.ts']);

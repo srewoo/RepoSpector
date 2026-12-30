@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GitHubHost, markerFor, type ApiClient, type ReviewTarget } from '@repospector/core';
-import type { ReviewFinding, RunRecord } from '../src/pipeline/engine.js';
+import type { ReviewFinding, RunRecord } from '@repospector/pipeline';
 import { feedbackRow, repoOf } from '../src/review/feedback.js';
-import { postFindings, PostError } from '../src/review/post.js';
+import { postFindings, PostError } from '@repospector/pipeline';
 
 const target: ReviewTarget = { kind: 'github', host: 'github.com', owner: 'o', repo: 'r', number: 5 };
 const DIFF = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,3 @@\n a\n+b\n+c\n';

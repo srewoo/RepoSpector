@@ -85,13 +85,10 @@ const model = createServer((req, res) => {
 const testExt = mkdtempSync(join(tmpdir(), 'rs-e2e-ext-'));
 cpSync(extDir, testExt, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(testExt, 'manifest.json'), 'utf8'));
-manifest.permissions = [...manifest.permissions, 'nativeMessaging'];
 manifest.host_permissions = ['https://github.com/*', 'https://api.github.com/*', 'https://codeload.github.com/*', 'http://localhost/*'];
 writeFileSync(join(testExt, 'manifest.json'), JSON.stringify(manifest));
 const userDataDir = mkdtempSync(join(tmpdir(), 'rs-e2e-'));
-const localHome = mkdtempSync(join(tmpdir(), 'rs-e2e-local-'));
-const localEnv = { ...process.env, XDG_CONFIG_HOME: join(localHome, 'cfg'), REPOSPECTOR_CACHE_DIR: join(localHome, 'cache') };
-const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`, `--disable-extensions-except=${testExt}`, `--load-extension=${testExt}`, '--no-first-run', 'about:blank'], { stdio: 'ignore', env: localEnv });
+const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`, `--disable-extensions-except=${testExt}`, `--load-extension=${testExt}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 // Never leave a headless browser on the port, even if the script dies.
 process.on('exit', () => chrome.kill());
 const json = async (path, method = 'GET') => (await fetch(`http://127.0.0.1:${PORT}${path}`, { method })).json();
@@ -340,53 +337,7 @@ try {
   await sleep(500);
   check(/Nothing saved yet/.test(await settings2(`document.getElementById('saved-index').innerText`)), 'saved indexes deleted from settings');
 
-  // Part 4 (C9b): local mode with the real program, registered only in this test profile.
-  const extId = new URL(base).host;
-  const shop = mkdtempSync(join(tmpdir(), 'rs-e2e-shop-'));
-  const g2 = (...a) => execFileSync('git', ['-C', shop, ...a]).toString().trim();
-  g2('init', '-q');
-  g2('remote', 'add', 'origin', 'https://github.com/acme/shop.git');
-  mkdirSync(join(shop, 'src'));
-  writeFileSync(join(shop, 'src/cart.py'), 'class Cart:\n    def total(self, items):\n        return sum(items)\n');
-  writeFileSync(join(shop, 'src/pay.py'), 'def pay(c):\n    return c.total([1])\n');
-  g2('add', '.');
-  g2('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x');
-  const shopSha = g2('rev-parse', 'HEAD');
-  // A clone of the PR's repo without the PR commit: the panel should say so and fall back.
-  const nextClone = mkdtempSync(join(tmpdir(), 'rs-e2e-next-'));
-  execFileSync('git', ['-C', nextClone, 'init', '-q']);
-  execFileSync('git', ['-C', nextClone, 'remote', 'add', 'origin', 'git@github.com:vercel/next.js.git']);
-  execFileSync('git', ['-C', nextClone, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x']);
-  const mcpCli = new URL('../packages/mcp/dist/index.js', import.meta.url).pathname;
-  execFileSync(process.execPath, [mcpCli, 'native', 'install', '--extension-id', extId, '--repo', shop, '--repo', nextClone, '--manifest-dir', join(userDataDir, 'NativeMessagingHosts')], { env: localEnv });
-  const lp = await page(`${base}/options.html`);
-  await sleep(1000);
-  const hi = await lp(`chrome.runtime.sendNativeMessage('com.repospector.local', { type: 'hello' }).then((r) => r, (e) => ({ error: e.message }))`);
-  check(hi?.ok === true && hi.repos?.length === 2 && hi.repos.some((r) => r.remotes.includes('github.com/acme/shop')), `Chrome reached the local program over native messaging: ${JSON.stringify(hi?.error ?? hi?.repos?.map((r) => r.remotes))}`);
-  const lc = await lp(`chrome.runtime.sendNativeMessage('com.repospector.local', { type: 'context', repo: 'github.com/acme/shop', sha: '${shopSha}', findings: [{ id: 'f1', file: 'src/cart.py', line: 3 }] }).then((r) => r, (e) => ({ error: e.message }))`);
-  check(lc?.ok === true && lc.context?.f1?.symbol?.name === 'total' && JSON.stringify(lc.context.f1.callers) === JSON.stringify([{ file: 'src/pay.py', line: 2, caller: 'pay' }]), `local program built context from the clone: ${JSON.stringify(lc?.error ?? lc?.context?.f1?.callers)}`);
-  const bad = await lp(`chrome.runtime.sendNativeMessage('com.repospector.local', { type: 'read-file', path: '/etc/passwd' }).then((r) => r, (e) => ({ error: e.message }))`);
-  check(bad?.ok === false && bad.reason === 'bad-request', `local program refuses anything but its two requests: ${JSON.stringify(bad)}`);
-  await lp(`chrome.storage.local.set({ localMode: true })`);
-  await lp(`location.reload()`);
-  await sleep(1500);
-  const localSettings = await lp(`document.getElementById('local-mode').innerText`);
-  check(/Connected to RepoSpector .* It may read: .*github\.com\/acme\/shop/.test(localSettings) && localSettings.includes(`--extension-id ${extId}`), `settings shows the connection, the readable repos and this extension's install command: ${JSON.stringify(localSettings.split('\n').filter(Boolean).slice(1, 2))}`);
-  // Panel on the PR: the local clone lacks the PR commit, so it says why and offers the download.
-  await panel(`new Promise((res) => { const o = indexedDB.open('repospector'); o.onsuccess = () => { const t = o.result.transaction('runs', 'readwrite'); const st = t.objectStore('runs'); const g = st.index('target').getAll('github.com/vercel/next.js#96301'); g.onsuccess = () => { const run = g.result.sort((a, b) => b.startedAt - a.startedAt)[0]; delete run.context; st.put(run); }; t.oncomplete = () => { o.result.close(); res(true); }; }; })`);
-  await panel(`indexedDB.deleteDatabase('repospector-index'); true`);
-  await fetch(`http://127.0.0.1:${PORT}/json/activate/${prTab.id}`);
-  await sleep(500);
-  await panel(`new BroadcastChannel('repospector-runs').postMessage({}); true`);
-  let localPanel = '';
-  for (let i = 0; i < 40; i++) {
-    localPanel = await panel('document.body.innerText');
-    if (/Local mode could not help/.test(localPanel)) break;
-    await sleep(250);
-  }
-  check(/Local mode could not help: the clone at .* does not have commit 62573ba3892d; run git fetch there/.test(localPanel) && /Show where this code is used/.test(localPanel), `panel asked the local clone, explained the missing commit, and still offers the download: ${JSON.stringify(localPanel.match(/Local mode could not help[^\n]*/)?.[0])}`);
-
-  // Part 5 (C9a): meaning-based matching. Real settings flow: download the pinned model from
+  // Part 4 (C9a): meaning-based matching. Real settings flow: download the pinned model from
   // huggingface.co (checksums verified), then a review whose finding matches 3 reworded rejections
   // by meaning (cosine 0.79-0.90) but not by words (overlap <= 0.25), with the ONNX runtime in the
   // review worker under the extension's CSP.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildCatalog, cachedCatalog, CATALOG_TTL_MS, entryText, forgetCatalog, saveCatalog } from '../src/model-catalog.js';
 import { resolveModel } from '../src/model-settings.js';
-import { listModels } from '../src/providers/models.js';
+import { listModels } from '@repospector/providers/models';
 
 type Reply = { status?: number; json: unknown };
 

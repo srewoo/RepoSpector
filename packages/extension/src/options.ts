@@ -6,6 +6,8 @@ import { canUseSecrets, renderVault, vault } from './keys-ui.js';
 import { renderMeaning } from './meaning-ui.js';
 import { loadModelSettings, renderModel } from './model-ui.js';
 import { loadHosts } from './store.js';
+import { renderRepoContext } from './repo-context-ui.js';
+import { renderVerifier } from './verifier-ui.js';
 
 const status = document.getElementById('status') as HTMLElement;
 const byId = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
@@ -34,7 +36,11 @@ async function renderChecklist(): Promise<void> {
 }
 
 const renderGit = (): void => void renderHosts(byId('git'), say, onVaultChange);
-const renderModels = (): void => void renderModel(byId('model'), say, onVaultChange);
+const renderModels = (): void => {
+  void renderModel(byId('model'), say, onVaultChange);
+  // The second check offers only providers with a saved key, so it follows the keys.
+  void renderVerifier(byId('verifier'), say);
+};
 const renderVaultSection = (): void => void renderVault(byId('vault'), say, () => (renderModels(), renderGit()));
 /** Saving the first key or token creates the vault, and unlocking changes it: every section that saves secrets re-renders. */
 function onVaultChange(): void {
@@ -51,6 +57,7 @@ renderGit();
 void renderFeedback(byId('feedback'), say);
 void renderSavedIndex(byId('saved-index'), say);
 void renderMeaning(byId('meaning'), say);
+void renderRepoContext(byId('repo-context'), say);
 void renderChecklist();
 
 // Keep the checklist current, and the host list when another settings tab changes it.

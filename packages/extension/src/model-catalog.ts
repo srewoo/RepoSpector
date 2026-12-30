@@ -1,6 +1,6 @@
-import { PRESETS, type ModelChoice, type Preset } from './providers/presets.js';
-import type { ListedModel } from './providers/models.js';
-import type { ProviderId } from './providers/types.js';
+import { PRESETS, type ModelChoice, type Preset } from '@repospector/providers/presets';
+import type { ListedModel } from '@repospector/providers/models';
+import type { ProviderId } from '@repospector/providers/types';
 
 /** One entry in the model picker. */
 export interface CatalogEntry {

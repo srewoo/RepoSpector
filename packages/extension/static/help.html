@@ -36,13 +36,18 @@
     <h2 id="how">How a review works</h2>
     <ol>
       <li><strong>Read the pull request</strong>: its title and diff, from GitHub or GitLab.</li>
-      <li><strong>Read the repository</strong>: RepoSpector downloads the repository at the pull request's commit, indexes it on your device, and finds where the functions, methods and classes the change calls, constructs or extends are defined. It then fetches only those files. The index is saved, so the next review of the same repository reads only what changed. On github.com, Chrome asks once for permission to download from codeload.github.com.</li>
-      <li><strong>Review twice</strong>: once with the diff alone (the review we measured), and once with that code from other files, to catch wrong arguments, ignored return values, missing error handling and similar mistakes in how the change uses existing code. The two results are merged; a finding only the second review made says "Found by the pass that read code from other files".</li>
+      <li><strong>Review the diff</strong> for real defects. This is the review we measured.</li>
       <li><strong>Check against your rules, the linked issue and CI</strong>: if the pull request's base has <code>.RepoSpector/rules.md</code>, <code>REVIEW.md</code>, <code>CLAUDE.md</code> or <code>AGENTS.md</code>, one more pass reports changed lines that break a written rule ("Team rule"). If the pull request links an issue on the same host (<code>Fixes #12</code>), a pass compares the change with it ("Linked issue"). CI problems reported on lines the change adds are listed as findings ("From CI"). A short walkthrough of the change is written too.</li>
       <li><strong>Check each finding</strong> with a second pass that labels and ranks it, and rates its impact.</li>
       <li><strong>Apply your team's feedback</strong>.</li>
     </ol>
-    <p>If the repository cannot be read (larger than 300 MB, private without an access token, permission declined, or languages RepoSpector does not index), the review still runs on the diff and says why. Reading code from other files makes a review cost up to about twice as much; the estimate before you start includes it. Supported languages for this: Python, Go, Java, Ruby, JavaScript and TypeScript.</p>
+    <h3 id="other-files">Reading code from other files (optional)</h3>
+    <p>Off by default. Turn it on in settings under Advanced, "Read code from other files". Each review then has two more steps before the check:</p>
+    <ol>
+      <li><strong>Read the repository</strong>: RepoSpector downloads the repository at the pull request's commit, indexes it on your device, and finds where the functions, methods and classes the change calls, constructs or extends are defined. It then fetches only those files. The index is saved, so the next review of the same repository reads only what changed. On github.com, Chrome asks once for permission to download from codeload.github.com.</li>
+      <li><strong>Review a second time</strong> with that code, to catch wrong arguments, ignored return values, missing error handling and similar mistakes in how the change uses existing code. The two results are merged; a finding only the second review made says "Found by the pass that read code from other files".</li>
+    </ol>
+    <p>It makes a review cost up to about twice as much; the estimate before you start includes it. On our benchmark pull requests it reported more findings, and we could not show that it found more real defects, which is why it is off unless you turn it on. If the repository cannot be read (larger than 300 MB, private without an access token, permission declined, or languages RepoSpector does not index), the review still runs on the diff and says why. Supported languages: Python, Go, Java, Ruby, JavaScript and TypeScript.</p>
 
     <p><strong>Review again</strong> after new commits reviews only the files those commits changed; earlier findings in other files stay, tagged "From earlier review". If the history was rewritten (force-push), everything is reviewed again. <strong>Review all files</strong> always reviews everything.</p>
 
@@ -55,6 +60,12 @@
       <dd>The second pass found evidence against it, or your team marked similar findings as not useful. The reason is shown. Suspected findings are kept, listed last, because some are still real.</dd>
       <dt>Not checked</dt>
       <dd>The second pass's answer could not be read.</dd>
+      <dt>Also flagged by (a tool name)</dt>
+      <dd>A linter, type checker or test from the pull request's CI reported a problem in the same file within two lines of this finding. The tool may mean a different problem than the finding does, so read its message in the tag's tooltip. A verified finding with this tag that the second pass scored 70 or more is shown first and counts as high confidence; how often the tool and the finding agree has not been measured. Tool output is matched by file and line only and is never sent to the AI model.</dd>
+      <dt>High confidence</dt>
+      <dd>A verified finding that the second pass scored at or above a cutoff that depends on the model, because models hand out high scores at different rates: 85 out of 100 for Claude Sonnet 5.5, 92 for Claude Sonnet 5.6, and 90 for other models. On benchmark pull requests the tool was not tuned on, about 8 in 10 findings in this tier matched a known defect with Claude Sonnet 5.5 and about 7 in 10 with Claude Sonnet 5.6, against about 4 in 10 of the remaining findings. Other models were not measured as reviewers.</dd>
+      <dt>Outside the diff</dt>
+      <dd>The model named a file or line that this pull request does not change. It can still be right (a caller the change breaks), but the model did not see that code in the diff, so read it with extra care. It is posted in the review summary, not on a line.</dd>
     </dl>
     <p>The second check also tags each finding with how much it would matter if real:</p>
     <dl>

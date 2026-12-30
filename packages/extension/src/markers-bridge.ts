@@ -1,5 +1,5 @@
 import type { ReviewTarget } from '@repospector/core';
-import type { ReviewFinding } from './pipeline/engine.js';
+import type { ReviewFinding } from '@repospector/pipeline';
 
 const MARKER_TIMEOUT_MS = 8_000;
 

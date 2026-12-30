@@ -25,13 +25,21 @@ export interface PostResult {
   readonly failed: { readonly findingId: string; readonly error: string }[];
 }
 
-/** A PR or MR on a git host. Posts drafts only. */
+export interface PostHostOptions {
+  /**
+   * Publish at once as a comment-only review (never an approval or a change request). For automated
+   * runs, where nobody would open a draft. Default false: a draft only its author sees.
+   */
+  readonly publish?: boolean;
+}
+
+/** A PR or MR on a git host. Posts drafts unless asked to publish. */
 export interface ReviewHost {
   info(): Promise<TargetInfo>;
   hunks(): Promise<PostableHunks>;
   /** Fingerprints already on the PR; throws if posting now would clash with an existing draft. */
   existingMarkers(): Promise<Set<string>>;
-  post(plan: PostPlan, info: TargetInfo): Promise<PostResult>;
+  post(plan: PostPlan, info: TargetInfo, opts?: PostHostOptions): Promise<PostResult>;
 }
 
 export class HostError extends Error {

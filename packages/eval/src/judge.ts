@@ -48,7 +48,8 @@ export function parseJudgeReply(text: string): JudgeVerdict | null {
 }
 
 function render(golden: string, candidate: string): string {
-  return JUDGE_PROMPT.replace('{golden_comment}', golden).replace('{candidate}', candidate);
+  // One pass with a function: `$&` in a claim, or a placeholder inside the golden text, stays as written.
+  return JUDGE_PROMPT.replace(/\{golden_comment\}|\{candidate\}/g, (slot) => (slot === '{candidate}' ? candidate : golden));
 }
 
 /**

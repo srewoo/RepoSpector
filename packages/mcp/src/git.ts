@@ -6,6 +6,8 @@ import type { WordHit } from '@repospector/core';
 const run = promisify(execFile);
 
 const MAX_OUTPUT = 32 * 1024 * 1024;
+/** No git command here should take this long; past it the process is killed. */
+export const GIT_TIMEOUT_MS = 120_000;
 /** Branch, tag, SHA or rev expression; no leading dash, no whitespace or shell metacharacters. */
 const SAFE_REF = /^(?!-)[A-Za-z0-9._\/@{}~^+-]{1,200}$/;
 
@@ -23,28 +25,35 @@ export interface TreeEntry {
 
 /** Read-only git access to one repository. All calls go through execFile with fixed argument lists. */
 export class GitRepo {
-  private constructor(readonly root: string) {}
+  private constructor(
+    readonly root: string,
+    private readonly timeoutMs: number,
+  ) {}
 
-  static async open(dir: string): Promise<GitRepo> {
+  static async open(dir: string, timeoutMs = GIT_TIMEOUT_MS): Promise<GitRepo> {
     let top: string;
     try {
-      const { stdout } = await run('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { maxBuffer: MAX_OUTPUT });
+      const { stdout } = await run('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { maxBuffer: MAX_OUTPUT, timeout: GIT_TIMEOUT_MS });
       top = stdout.trim();
     } catch {
       throw new GitError(`${dir} is not a git repository`);
     }
-    return new GitRepo(await realpath(top));
+    return new GitRepo(await realpath(top), timeoutMs);
   }
 
   async git(args: readonly string[]): Promise<string> {
     try {
       const { stdout } = await run('git', ['-C', this.root, '-c', 'core.quotePath=false', ...args], {
         maxBuffer: MAX_OUTPUT,
+        timeout: this.timeoutMs,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
       });
       return stdout;
     } catch (e) {
-      const stderr = String((e as { stderr?: unknown }).stderr ?? '').trim().split('\n')[0];
+      // Not "failed": grepWords reads a bare "failed" as "no match".
+      if ((e as { killed?: unknown }).killed === true) throw new GitError(`git ${args[0] ?? ''} timed out after ${this.timeoutMs} ms`);
+      // The model reads this message: keep the location of the clone out of it.
+      const stderr = String((e as { stderr?: unknown }).stderr ?? '').trim().split('\n')[0]?.replaceAll(this.root, '.');
       throw new GitError(`git ${args[0] ?? ''} failed${stderr ? `: ${stderr}` : ''}`);
     }
   }
@@ -85,6 +94,13 @@ export class GitRepo {
     const tip = head === 'worktree' ? 'HEAD' : head;
     const [branch, log] = await Promise.all([this.git(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => ''), this.git(['log', '--format=%s', '-n', '50', `${baseSha}..${tip}`]).catch(() => '')]);
     return `${head === 'worktree' ? branch.trim() : ''}\n${log}`.replace(/[_/]/g, ' ');
+  }
+
+  /** Subject of the newest commit between base and head, else the branch name: the title a local review is given. */
+  async newestSubject(baseSha: string, head: Head): Promise<string> {
+    const tip = head === 'worktree' ? 'HEAD' : head;
+    const subject = (await this.git(['log', '--format=%s', '-n', '1', `${baseSha}..${tip}`]).catch(() => '')).trim();
+    return subject || (await this.git(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim();
   }
 
   /** Unified diff from base to head; head 'worktree' includes uncommitted tracked changes. */

@@ -36,12 +36,48 @@ describe('parseFlowStream', () => {
   });
 });
 
+describe('parseFlowStream with review_step', () => {
+  it('takes findings from the review_step result with status done, not from earlier steps', () => {
+    const stream = [
+      use('p1', 'mcp__repospector__plan_review'),
+      result('p1', { runId: 'r1', specialists: ['logic'], passes: ['review', 'verifier'] }),
+      use('s1', 'mcp__repospector__review_step'),
+      result('s1', { status: 'prompts', runId: 'r1', prompts: [{ promptId: 'p0123456789ab', pages: 1 }] }),
+      use('s2', 'mcp__repospector__review_step'),
+      result('s2', { status: 'done', runId: 'r1', findings: [{ id: 'f1', file: 'a.ts', line: 7, claim: 'breaks', status: 'verified', confidence: 90 }] }),
+      line({ type: 'result', total_cost_usd: 0.4, num_turns: 6, is_error: false, result: 'DONE' }),
+    ].join('\n');
+    const r = parseFlowStream(stream);
+    expect(r.findings).toEqual([{ file: 'a.ts', startLine: 7, claim: 'breaks', status: 'verified' }]);
+    expect(r.error).toBeUndefined();
+  });
+
+  it('reports that the review never finished when only prompts were returned', () => {
+    const r = parseFlowStream([use('s1', 'mcp__repospector__review_step'), result('s1', { status: 'prompts', prompts: [] })].join('\n'));
+    expect(r.findings).toBeNull();
+    expect(r.error).toBe('the review never finished');
+  });
+});
+
 describe('flowPrompt', () => {
-  it('pins base and head and stops before posting', () => {
+  it('pins base and head, follows the shipped skill, and stops before posting', () => {
     const p = flowPrompt('a'.repeat(40), 'b'.repeat(40));
     expect(p).toContain(`base "${'a'.repeat(40)}"`);
     expect(p).toContain(`head "${'b'.repeat(40)}"`);
     expect(p).not.toContain('Posting (only on request)');
-    expect(p).toContain('skip_specialist');
+    expect(p).toContain('review_step');
+    expect(p).toContain('submit_reply');
+    expect(p).not.toContain('depth "');
+  });
+
+  it('names the depth when one is given', () => {
+    expect(flowPrompt('a', 'b', 'single')).toContain('depth "single"');
+  });
+
+  it('drives the older flow from the plan when asked', () => {
+    const p = flowPrompt('a', 'b', undefined, 'agents');
+    expect(p).toContain('flow "agents"');
+    expect(p).toContain('finalize');
+    expect(p).not.toContain('review_step');
   });
 });

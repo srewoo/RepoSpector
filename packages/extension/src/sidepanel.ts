@@ -1,3 +1,4 @@
+import { button, el } from './dom.js';
 import { mountReview } from './review-ui.js';
 import { detectReviewPage } from './settings.js';
 import { loadHosts } from './store.js';
@@ -6,17 +7,7 @@ const view = document.getElementById('view') as HTMLElement;
 let unmount: (() => void) | undefined;
 let shownKey = '';
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
-function openSettings(label: string, primary: boolean): HTMLButtonElement {
-  const b = el('button', { type: 'button', textContent: label, ...(primary ? { className: 'primary' } : {}) });
-  b.addEventListener('click', () => void chrome.runtime.openOptionsPage());
-  return b;
-}
+const openSettings = (label: string, primary: boolean): HTMLButtonElement => button(label, () => void chrome.runtime.openOptionsPage(), primary);
 
 /** Tab URLs are visible only for hosts the user granted, which is exactly the set we care about. */
 async function refresh(): Promise<void> {

@@ -29,6 +29,8 @@ async function setUp() {
   return { local, session, vault };
 }
 
+const storedVault = async (local: Area) => ((await local.get('vault')) as { vault: { items: Record<string, { iv: string; ct: string }> } }).vault;
+
 describe('Vault', () => {
   it('starts empty, then stores secrets encrypted at rest', async () => {
     const { local, vault } = await setUp();
@@ -67,6 +69,34 @@ describe('Vault', () => {
     if (item) item.ct = `${item.ct.startsWith('A') ? 'B' : 'A'}${item.ct.slice(1)}`;
     await local.set({ vault: stored });
     await expect(vault.getSecret('provider:anthropic')).rejects.toThrow(/could not decrypt/);
+  });
+
+  it('binds each ciphertext to its name: moved to another name, it does not decrypt', async () => {
+    const { local, vault } = await setUp();
+    await vault.setSecret('provider:anthropic', KEY);
+    await vault.setSecret('host:https://github.com', 'ghp_x');
+    const stored = await storedVault(local);
+    stored.items['host:https://github.com'] = stored.items['provider:anthropic']!;
+    await local.set({ vault: stored });
+    await expect(vault.getSecret('host:https://github.com')).rejects.toThrow(/could not decrypt/);
+  });
+
+  it('reads a secret saved without the name bound, and re-encrypts it bound', async () => {
+    const { local, session, vault } = await setUp();
+    const { vaultKey } = (await session.get('vaultKey')) as { vaultKey: string };
+    const key = await crypto.subtle.importKey('raw', Buffer.from(vaultKey, 'base64'), 'AES-GCM', false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(KEY));
+    const legacy = { iv: Buffer.from(iv).toString('base64'), ct: Buffer.from(ct).toString('base64') };
+    await local.set({ vault: { ...(await storedVault(local)), items: { 'provider:anthropic': legacy } } });
+
+    expect(await vault.getSecret('provider:anthropic')).toBe(KEY);
+    const upgraded = await storedVault(local);
+    expect(upgraded.items['provider:anthropic']?.ct).not.toBe(legacy.ct);
+    upgraded.items['host:x'] = upgraded.items['provider:anthropic']!;
+    await local.set({ vault: upgraded });
+    await expect(vault.getSecret('host:x')).rejects.toThrow(/could not decrypt/);
+    expect(await vault.getSecret('provider:anthropic')).toBe(KEY);
   });
 
   it('uses a fresh nonce per secret', async () => {

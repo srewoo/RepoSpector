@@ -1,8 +1,7 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { join, sep } from 'node:path';
-import { isSafeRepoPath } from '@repospector/core';
+import { readFile, stat } from 'node:fs/promises';
 import type { GitRepo, Head } from './git.js';
 import { numbered, splitLines, type ReviewSource } from './review-source.js';
+import { isReadablePath, resolveReadable } from './safe-path.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const PRELOAD_CONCURRENCY = 16;
@@ -42,17 +41,17 @@ export class RevisionSource implements ReviewSource {
   }
 
   private async load(path: string): Promise<string[] | null> {
-    if (!isSafeRepoPath(path)) return null;
+    if (!isReadablePath(path)) return null;
     const text = this.head === 'worktree' ? await this.readWorktree(path) : await this.repo.readAtCommit(this.head, path);
     if (text === undefined || text.length > MAX_FILE_BYTES || text.includes('\0')) return null;
     return splitLines(text);
   }
 
-  /** Reads only regular files whose real path stays inside the repo (no symlink escape). */
+  /** Reads only regular files inside the repo, and no link that ends at a secret or git file. */
   private async readWorktree(path: string): Promise<string | undefined> {
+    const real = await resolveReadable(this.repo.root, path);
+    if (!real) return undefined;
     try {
-      const real = await realpath(join(this.repo.root, path));
-      if (!real.startsWith(this.repo.root + sep)) return undefined;
       const info = await stat(real);
       if (!info.isFile() || info.size > MAX_FILE_BYTES) return undefined;
       return await readFile(real, 'utf8');

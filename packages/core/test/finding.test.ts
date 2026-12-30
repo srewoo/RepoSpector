@@ -31,6 +31,13 @@ describe('VerdictInputSchema', () => {
       VerdictInputSchema.safeParse({ ...base, citation: { file: 'a.ts', startLine: 2, endLine: 2 } }).success,
     ).toBe(true);
   });
+
+  it('accepts an optional 0-100 confidence and impact, and rejects out-of-range or unknown values', () => {
+    const v = { findingId: 'f1', keep: true, reason: 'r', citation: { file: 'a.ts', startLine: 2, endLine: 2 } };
+    expect(VerdictInputSchema.safeParse({ ...v, confidence: 80, impact: 'high' }).success).toBe(true);
+    expect(VerdictInputSchema.safeParse({ ...v, confidence: 150 }).success).toBe(false);
+    expect(VerdictInputSchema.safeParse({ ...v, impact: 'critical' }).success).toBe(false);
+  });
 });
 
 describe('isSafeRepoPath', () => {

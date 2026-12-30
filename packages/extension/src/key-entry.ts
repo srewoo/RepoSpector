@@ -1,7 +1,7 @@
 import { button, el } from './dom.js';
 import { canUseSecrets, vault } from './keys-ui.js';
-import { listModels, type ListedModel } from './providers/models.js';
-import type { ProviderId } from './providers/types.js';
+import { listModels, type ListedModel } from '@repospector/providers/models';
+import type { ProviderId } from '@repospector/providers/types';
 import { message, protection, statusLine, unlockBlock } from './secret-ui.js';
 
 type CloudId = Exclude<ProviderId, 'ollama'>;

@@ -1,5 +1,10 @@
+import { fromExtensionPage } from './sender.js';
+
 /** Service worker: opens the side panel from the toolbar button and creates the offscreen document on request. */
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((e: unknown) => console.error('[repospector] side panel:', e));
+
+// Content scripts read no storage, so the encrypted keys and settings need not be visible to them.
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch((e: unknown) => console.warn('[repospector] storage access level:', e));
 
 // First install: open settings, where the get-started checklist walks through setup.
 chrome.runtime.onInstalled.addListener(({ reason }) => {
@@ -17,7 +22,7 @@ async function ensureOffscreen(): Promise<void> {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || (message as { type?: unknown }).type !== 'offscreen:ensure') return false;
+  if (!fromExtensionPage(sender) || (message as { type?: unknown }).type !== 'offscreen:ensure') return false;
   ensureOffscreen().then(
     () => reply({ ok: true }),
     (e: unknown) => reply({ ok: false, error: (e as Error).message }),

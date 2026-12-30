@@ -9,11 +9,13 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@repospector/core": "0.1.0",
+    "@repospector/pipeline": "0.1.0",
     "@vscode/tree-sitter-wasm": "0.3.1",
     "zod": "4.6.7"
   },
   "scripts": {
     "login": "npm login",
-    "publish": "node release.mjs"
+    "release": "node release.mjs",
+    "prepublishOnly": "node -e \"if (!process.env.REPOSPECTOR_RELEASE) { console.error('Do not publish from this folder: run npm run release:mcp at the repo root.'); process.exit(1) }\""
   }
 }

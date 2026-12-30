@@ -1,11 +1,11 @@
 import { button, el } from './dom.js';
 import { hasProviderKey, providerKey } from './key-entry.js';
 import { cachedCatalog, entryText, forgetCatalog, saveCatalog, type Catalog } from './model-catalog.js';
-import { ModelSettingsSchema, providerOrigins, type ModelSettings } from './model-settings.js';
+import { modelIdProblem, ModelSettingsSchema, providerOrigins, type ModelSettings } from './model-settings.js';
 import { vault } from './keys-ui.js';
-import { listModels, type ListedModel } from './providers/models.js';
-import { PRESETS, PRICES_AS_OF, type Preset } from './providers/presets.js';
-import type { ProviderId } from './providers/types.js';
+import { listModels, type ListedModel } from '@repospector/providers/models';
+import { PRESETS, PRICES_AS_OF, type Preset } from '@repospector/providers/presets';
+import type { ProviderId } from '@repospector/providers/types';
 import { message, statusLine } from './secret-ui.js';
 
 const LABELS: Record<ProviderId, string> = { anthropic: 'Anthropic (Claude)', openai: 'OpenAI', gemini: 'Google Gemini', ollama: 'Ollama (runs on this computer, free)' };
@@ -98,6 +98,8 @@ async function picker(c: Ctx, catalog: Catalog): Promise<Node[]> {
     const model = pick.value === OTHER ? other.value.trim() : pick.value;
     const s = model ? settingsFor(c.id, model, c.ollamaUrl()) : null;
     if (!s) return status.error('Choose a model. Model ids may contain only letters, digits and . _ : -');
+    const problem = modelIdProblem(c.id, model);
+    if (problem) return status.error(`${problem}.`);
     // permissions.request must run in the click's user gesture, before any other await.
     chrome.permissions.request({ origins: providerOrigins(c.id) }).then(async (granted) => {
       if (!granted) return status.error(`Chrome permission for ${NAME[c.id]} was not granted, so the model was not saved.`);

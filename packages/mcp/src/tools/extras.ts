@@ -1,6 +1,8 @@
-import { checksLine, diagnosticFingerprint, issuesText, onChangedLines, parseToolOutput, redactSecrets, toRepoPath, type CiCheck, type Diagnostic } from '@repospector/core';
+import { issuesText, parseToolOutput, redactSecrets, toRepoPath, type Diagnostic } from '@repospector/core';
 import { z } from 'zod';
+import { checkSummary, outcomeOf, type McpCheck } from '../checks.js';
 import { buildPages } from '../pack.js';
+import { checkDiagnostics } from '../pipeline/restore.js';
 import { handle, RunId, SAFE, ToolError, type ToolContext } from './util.js';
 
 /**
@@ -25,7 +27,7 @@ const Annotation = z
 const Check = z
   .object({
     name: z.string().min(1).max(200).describe('Check or command name, e.g. "lint" or "CI: test"'),
-    status: z.enum(['passed', 'failed', 'pending', 'skipped']).optional().describe('Default: failed when exitCode is non-zero, else passed'),
+    status: z.enum(['passed', 'failed', 'pending', 'skipped']).optional().describe('Default: from exitCode (0 passed, else failed); with neither, the outcome is unknown and never counted as passed'),
     command: z.string().max(500).optional(),
     exitCode: z.number().int().optional(),
     output: z.string().max(400_000).optional().describe('Command or job log output (the last part is enough)'),
@@ -39,20 +41,21 @@ function registerIssues(c: ToolContext): void {
     'provide_issues',
     {
       description:
-        "Hand over the issues or tickets this change addresses (GitHub/GitLab issues, Jira or Linear tickets), fetched with your connected tools: the plan's ticketRefs, or a ticket the user named. Adds them to the context pack and adds the requirements specialist. Call before starting specialists.",
-      inputSchema: { runId: RunId, issues: z.array(Issue).min(1).max(3) },
+        "Hand over the issues or tickets this change addresses (GitHub/GitLab issues, Jira or Linear tickets), fetched with your connected tools: the plan's ticketRefs, or a ticket the user named. The review then also compares the change with them. Call before the first review_step.",
+      inputSchema: z.strictObject({ runId: RunId, issues: z.array(Issue).min(1).max(3) }),
       annotations: SAFE,
     },
     async ({ runId, issues }) =>
       handle(async () => {
         const entry = c.getRun(runId);
-        if (entry.run.state().stage !== 'reviewing') throw new ToolError('the review stage is closed; provide issues before verify_batch');
+        if (entry.session) throw new ToolError('the review has started; provide issues before the first review_step');
+        if (entry.flow === 'agents' && entry.run.state().stage !== 'reviewing') throw new ToolError('the review stage is closed; provide issues before verify_batch');
         if (entry.issues) throw new ToolError('issues were already provided for this run');
         entry.issues = issues.map((i) => ({ ...i, body: redactSecrets(i.body) }));
-        entry.run.addSpecialist('requirements');
+        if (entry.flow === 'agents') entry.run.addSpecialist('requirements');
         const pages = buildPages([{ kind: 'linked-issues', parts: [issuesText(entry.issues)] }]);
         entry.plan = { ...entry.plan, contextPages: [...entry.plan.contextPages, ...pages] };
-        return { specialists: entry.run.specialists, contextPackPages: entry.plan.contextPages.length, next: 'Start the requirements specialist too, with the whole context pack (the issues are on the last page).' };
+        return { specialists: entry.run.specialists, contextPackPages: entry.plan.contextPages.length, next: entry.flow === 'agents' ? 'Start the requirements specialist too, with the whole context pack (the issues are on the last page).' : 'Continue with review_step: the review now includes a pass that compares the change with these issues.' };
       }),
   );
 }
@@ -62,13 +65,13 @@ function registerSummary(c: ToolContext): void {
     'submit_summary',
     {
       description:
-        'Store a walkthrough of the change for the result and the posted review body: a short overview, one line per changed file, and up to 3 places a reviewer should read closely. Write it yourself from the context pack; it is a description, not a finding.',
-      inputSchema: {
+        'Only for the specialist-subagent flow (review_step writes the walkthrough itself). Store a walkthrough of the change for the result and the posted review body: a short overview, one line per changed file, and up to 3 places a reviewer should read closely. Write it yourself from the context pack; it is a description, not a finding.',
+      inputSchema: z.strictObject({
         runId: RunId,
         overview: z.string().min(1).max(1200),
         files: z.array(z.object({ path: z.string().max(300), change: z.string().max(300) }).strict()).max(200),
         focus: z.array(z.string().max(400)).max(3).optional(),
-      },
+      }),
       annotations: SAFE,
     },
     async ({ runId, overview, files, focus }) =>
@@ -95,7 +98,7 @@ function registerChecks(c: ToolContext): void {
     {
       description:
         "Hand over results of linters, type checkers, scanners or tests: CI results you read with your GitHub/GitLab tools (check runs, annotations, failed job logs), or the output of local commands from the plan's localChecks that the user approved and you ran. Line problems on the changed lines are reported with the result (ids c1, c2, …) and can be posted; tool output is never given to the reviewers as instructions.",
-      inputSchema: { runId: RunId, checks: z.array(Check).min(1).max(30) },
+      inputSchema: z.strictObject({ runId: RunId, checks: z.array(Check).min(1).max(30) }),
       annotations: SAFE,
     },
     async ({ runId, checks }) =>
@@ -103,16 +106,15 @@ function registerChecks(c: ToolContext): void {
         const entry = c.getRun(runId);
         const root = c.repo?.root ?? '';
         const prior = entry.checks?.results ?? [];
-        const results: CiCheck[] = [
+        const results: McpCheck[] = [
           ...prior,
           ...checks.map((k) => {
-            const status = k.status ?? (k.exitCode !== undefined && k.exitCode !== 0 ? 'failed' : 'passed');
-            return { name: k.name, status, url: k.url, summary: k.command, diagnostics: toDiagnostics(k, root) } satisfies CiCheck;
+            return { name: k.name, ...outcomeOf(k.status, k.exitCode), url: k.url, summary: k.command, diagnostics: toDiagnostics(k, root) } satisfies McpCheck;
           }),
         ];
-        const onDiff = onChangedLines(results.flatMap((r) => r.diagnostics), entry.plan.reviewedDiff).slice(0, 100);
-        entry.checks = { results, diagnostics: onDiff.map((d, i) => ({ ...d, id: `c${i + 1}`, fingerprint: diagnosticFingerprint(d) })) };
-        return { summary: checksLine(results), onChangedLines: entry.checks.diagnostics.length, diagnostics: entry.checks.diagnostics.slice(0, 30).map(({ fingerprint: _f, ...d }) => d) };
+        if (entry.session) throw new ToolError('the review has started; submit check results before the first review_step');
+        entry.checks = { results, diagnostics: checkDiagnostics(results, entry.plan.reviewedDiff) };
+        return { summary: checkSummary(results), onChangedLines: entry.checks.diagnostics.length, diagnostics: entry.checks.diagnostics.slice(0, 30).map(({ fingerprint: _f, ...d }) => d) };
       }),
   );
 }

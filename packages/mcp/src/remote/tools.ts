@@ -51,7 +51,7 @@ function registerStart(c: ToolContext): void {
     {
       description:
         'Start a review of a GitHub pull request or GitLab merge request by URL, with no local clone needed. RepoSpector cannot reach GitHub or GitLab itself: you fetch the data with your connected GitHub/GitLab MCP server and hand it over (provide_pr, then provide_files), then call plan_review with the reviewId. Returns the reviewId and the exact steps.',
-      inputSchema: { url: z.string().max(500).describe('https URL of the pull request or merge request') },
+      inputSchema: z.strictObject({ url: z.string().max(500).describe('https URL of the pull request or merge request') }),
       annotations: SAFE,
     },
     async ({ url }) =>
@@ -76,8 +76,8 @@ function registerProvidePr(c: ToolContext): void {
     'provide_pr',
     {
       description:
-        'Hand over the pull/merge request data you fetched with your GitHub/GitLab MCP tools: head and base commit ids, title, and either the changed files with their patches or the whole unified diff. Returns the files whose head-commit content is needed (needFiles) and the names whose definitions give repository context (definitionNames).',
-      inputSchema: {
+        'Hand over the pull/merge request data you fetched with your GitHub/GitLab MCP tools: head and base commit ids, title, and either the changed files with their patches or the whole unified diff. Returns the files whose head-commit content is needed (needFiles) and the names whose definitions give repository context (definitionNames). Calling again with a new headSha discards the files provided so far.',
+      inputSchema: z.strictObject({
         reviewId: ReviewId,
         headSha: Sha,
         baseSha: Sha.describe('GitHub base.sha; GitLab diff_refs.base_sha'),
@@ -90,18 +90,22 @@ function registerProvidePr(c: ToolContext): void {
           .describe("Re-review: start_pr_review's previousReview.head and the paths changed since it (your host's compare, or the files of each newer commit). Only those files are reviewed."),
         files: z.array(ChangedFile).max(3000).optional(),
         diff: z.string().max(5_242_880).optional(),
-      },
+      }),
       annotations: SAFE,
     },
     async ({ reviewId, headSha, baseSha, title, body, changedSince, files, diff }) =>
       handle(async () => {
         const intake = getIntake(c, reviewId);
         if (c.store.get(reviewId)) throw new ToolError('this review is already planned; start a new one with start_pr_review');
+        const previous = intake.pr?.headSha;
         intake.pr = normalizePr({ headSha, baseSha, title, body, changedSince, files, diff });
+        // Files were read at the old head: keeping them would review the new diff against old code.
+        const discarded = previous !== undefined && previous !== intake.pr.headSha ? intake.source.clear() : 0;
         const needFiles = neededFiles(intake.pr.diff);
         return {
           reviewId,
           headSha: intake.pr.headSha,
+          ...(discarded ? { discarded: { files: discarded, note: `The head moved from ${previous?.slice(0, 12)}: the files provided before were discarded. Fetch every needed file again at the new head.` } } : {}),
           changedFiles: needFiles.length + intake.pr.noPatch.length,
           needFiles,
           noPatch: intake.pr.noPatch,
@@ -118,7 +122,7 @@ function registerProvideFiles(c: ToolContext): void {
     {
       description:
         'Hand over file contents at the head commit, fetched with your GitHub/GitLab MCP tools: the changed files (needFiles), files holding the definitions the diff calls, and, during the review, any other file a finding cites. Pass content exactly as fetched and the blob id the tool reports; content that does not match it is refused. Secret files (.env, keys) are refused and never sent to a model.',
-      inputSchema: { reviewId: ReviewId.describe('The reviewId (also the runId once planned)'), files: z.array(ProvidedFile).min(1).max(50) },
+      inputSchema: z.strictObject({ reviewId: ReviewId.describe('The reviewId (also the runId once planned)'), files: z.array(ProvidedFile).min(1).max(50) }),
       annotations: SAFE,
     },
     async ({ reviewId, files }) =>
@@ -127,7 +131,7 @@ function registerProvideFiles(c: ToolContext): void {
         if (!intake.pr) throw new ToolError('call provide_pr first, so files are checked against the right commit');
         const result = acceptFiles(intake.source, files);
         const missing = neededFiles(intake.pr.diff).filter((p) => !intake.source.has(p));
-        return { ...result, stillNeeded: missing, next: missing.length ? 'Provide the files in stillNeeded.' : c.store.get(reviewId) ? 'Files added to the review; findings can now cite them.' : 'All changed files are here. Provide definition files if you found them, then call plan_review with this reviewId.' };
+        return { ...result, stillNeeded: missing, next: missing.length ? 'Provide the files in stillNeeded; one too large to pass through a tool call goes in plan_review\'s diffOnly instead.' : c.store.get(reviewId) ? 'Files added to the review; findings can now cite them.' : 'All changed files are here. Provide definition files if you found them, then call plan_review with this reviewId.' };
       }),
   );
 }

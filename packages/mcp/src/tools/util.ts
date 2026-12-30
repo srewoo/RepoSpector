@@ -9,6 +9,7 @@ import type { ReviewHistory } from '../history.js';
 import { HostError, ReviewUrlError, type CliRunner } from '../hosts/index.js';
 import type { ReviewPlan } from '../plan.js';
 import { IntakeError, type Intake } from '../remote/intake.js';
+import type { ReviewSession } from '../pipeline/session.js';
 import type { RunStore, StoredRun } from '../store.js';
 
 export class ToolError extends Error {}
@@ -45,6 +46,14 @@ export interface ServerOptions {
   readonly definitionsWaitMs?: number;
   /** Runs gh/glab; tests pass a fake. */
   readonly cliRunner?: CliRunner;
+  /**
+   * How the session's model answers the review's prompts. handoff (default): the agent's subagents
+   * answer them through get_prompt / submit_reply. sampling: the client is asked through MCP sampling
+   * when it offers that (else handoff).
+   */
+  readonly modelTransport?: 'handoff' | 'sampling';
+  /** How long review_step lets side-by-side passes ask their prompts before listing them (default 50 ms). */
+  readonly settleMs?: number;
 }
 
 /** Everything the tool groups share. `repo` is undefined when the server was started outside a git repository. */
@@ -61,4 +70,8 @@ export interface ToolContext {
   requireRepo(): GitRepo;
   /** This user's local reactions for the reviewed repository (the clone, or the remote project). */
   feedbackFor(plan: Pick<ReviewPlan, 'remote'>): FeedbackLog;
+  /** A review of this run on the shared pipeline, answered by the session's model. */
+  newSession(runId: string, entry: StoredRun): ReviewSession;
+  /** Stores the run so it survives a server restart. */
+  persist(entry: StoredRun): void;
 }

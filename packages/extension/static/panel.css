@@ -151,6 +151,7 @@ section.summary p { margin: 0; }
 .tag.impact-high { color: var(--error); }
 .tag.impact-medium { color: var(--fg); }
 .tag.status-verified { color: var(--accent); }
+.tag.tier-high { color: var(--accent); }
 .callout { margin: 0 0 12px; padding: 8px 12px; background: var(--subtle); border-left: 3px solid var(--line); border-radius: 0 6px 6px 0; font-size: 13px; }
 .callout.warn { border-left-color: var(--error); }
 .callout.ok { border-left-color: var(--accent); }
@@ -167,6 +168,11 @@ ol.findings { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap
 details.why summary { cursor: pointer; font-size: 13px; color: var(--muted); min-height: 24px; }
 details.why summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 details.why p { font-size: 13px; margin: 4px 0 8px; }
+/* Findings after the first few: folded, one click away. */
+details.more-findings { margin: 0 0 12px; }
+details.more-findings > summary { cursor: pointer; font-weight: 600; font-size: 13px; min-height: 36px; display: flex; align-items: center; }
+details.more-findings > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details.more-findings[open] > summary { margin-bottom: 8px; }
 /* Walkthrough of the change, between the summary card and the findings. */
 section.walkthrough { max-width: none; padding: 12px 16px; margin-bottom: 12px; border-left: 3px solid var(--line); }
 section.walkthrough h2 { font-size: 15px; margin: 0 0 6px; }

@@ -68,7 +68,7 @@ async function finalizedRun(root: string, runner: CliRunner) {
     }
     return { isError: res.isError === true, data, text };
   };
-  const plan = await call('plan_review', {});
+  const plan = await call('plan_review', { flow: 'agents' });
   const runId = plan.data.runId as string;
   await call('submit_findings', { runId, specialist: 'logic', findings: [offByOne] });
   const batch = await call('verify_batch', { runId });
@@ -94,6 +94,7 @@ describe('post_review', () => {
     const posted: { body: string }[] = [];
     const gh = fakeGitHub(() => git(root, 'rev-parse', 'HEAD'), () => git(root, 'diff', 'main', 'HEAD'), posted);
     const { call, runId } = await finalizedRun(root, gh);
+    await call('post_review', { runId, url: 'https://github.com/o/r/pull/5' });
     const res = await call('post_review', { runId, url: 'https://github.com/o/r/pull/5', dryRun: false });
     expect(res.isError).toBe(false);
     expect(res.data).toMatchObject({ dryRun: false, posted: 1, url: expect.stringContaining('pullrequestreview') });
@@ -110,7 +111,7 @@ describe('post_review', () => {
     const root = committedRepo();
     const gh = fakeGitHub(() => 'f'.repeat(40), () => '');
     const { call, runId } = await finalizedRun(root, gh);
-    const res = await call('post_review', { runId, url: 'https://github.com/o/r/pull/5', dryRun: false });
+    const res = await call('post_review', { runId, url: 'https://github.com/o/r/pull/5' });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/not the reviewed commit/);
   });
@@ -120,7 +121,7 @@ describe('post_review', () => {
     const gh = fakeGitHub(() => git(root, 'rev-parse', 'HEAD'), () => '');
     const { call, runId } = await finalizedRun(root, gh);
     expect((await call('post_review', { runId, url: 'https://github.com/o/r/pull/5' })).text).toMatch(/uncommitted/);
-    const fresh = await call('plan_review', {});
+    const fresh = await call('plan_review', { flow: 'agents' });
     expect((await call('post_review', { runId: fresh.data.runId, url: 'https://github.com/o/r/pull/5' })).text).toMatch(/finalize/);
   });
 
@@ -131,6 +132,38 @@ describe('post_review', () => {
     expect((await call('post_review', { runId, url: 'https://github.com/o/r/pull/5', findingIds: ['nope'] })).text).toMatch(/unknown finding/);
     expect((await call('post_review', { runId, url: 'https://github.com/o/r/issues/5' })).isError).toBe(true);
     expect(gh.calls).toHaveLength(0);
+  });
+});
+
+describe('post_review guards', () => {
+  const url = 'https://github.com/o/r/pull/5';
+
+  it('refuses a real post with no earlier preview of this run and target, on both paths', async () => {
+    const root = committedRepo();
+    const gh = fakeGitHub(() => git(root, 'rev-parse', 'HEAD'), () => git(root, 'diff', 'main', 'HEAD'));
+    const { call, runId } = await finalizedRun(root, gh);
+    for (const via of ['auto', 'agent']) {
+      const refused = await call('post_review', { runId, url, via, dryRun: false });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toMatch(/dryRun: true.*show that preview to the user/);
+    }
+    await call('post_review', { runId, url });
+    expect((await call('post_review', { runId, url: 'https://github.com/o/r/pull/6', via: 'agent', dryRun: false })).isError).toBe(true);
+    expect(gh.calls.some((c) => c.args.includes('POST'))).toBe(false);
+  });
+
+  it('checks the pull request head for a handoff too when gh can read it', async () => {
+    const root = committedRepo();
+    const stale = fakeGitHub(() => 'f'.repeat(40), () => '');
+    const { call, runId } = await finalizedRun(root, stale);
+    expect((await call('post_review', { runId, url, via: 'agent' })).text).toMatch(/not the reviewed commit/);
+  });
+
+  it('says the head was checked when it matches', async () => {
+    const root = committedRepo();
+    const gh = fakeGitHub(() => git(root, 'rev-parse', 'HEAD'), () => '');
+    const { call, runId } = await finalizedRun(root, gh);
+    expect((await call('post_review', { runId, url, via: 'agent' })).data.headCheck).toMatch(/^checked/);
   });
 });
 
@@ -149,6 +182,9 @@ describe('post_review without gh/glab (handoff to a GitHub or GitLab MCP)', () =
     const root = committedRepo();
     const cli = noCli();
     const { call, runId } = await finalizedRun(root, cli);
+    const preview = await call('post_review', { runId, url: 'https://github.com/o/r/pull/5' });
+    expect(preview.data).toMatchObject({ dryRun: true, headCheck: expect.stringMatching(/^not checked/) });
+    expect(preview.data).not.toHaveProperty('handoff');
     const res = await call('post_review', { runId, url: 'https://github.com/o/r/pull/5', dryRun: false });
     expect(res.isError).toBe(false);
     expect(res.data).toMatchObject({ via: 'agent', posted: 0, commitId: git(root, 'rev-parse', 'HEAD') });
@@ -162,13 +198,15 @@ describe('post_review without gh/glab (handoff to a GitHub or GitLab MCP)', () =
     expect(steps).toMatch(/repospector:/);
     expect(steps).toMatch(/do not submit/i);
     // Only the login check ran; nothing was read from or written to the host.
-    expect(cli.calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['auth status']);
+    expect(cli.calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['auth status', 'auth status']);
   });
 
   it('gives draft notes with positions for GitLab', async () => {
     const root = committedRepo();
     const { call, runId } = await finalizedRun(root, noCli());
-    const res = await call('post_review', { runId, url: 'https://gitlab.example.com/g/p/-/merge_requests/7', via: 'agent' });
+    const url = 'https://gitlab.example.com/g/p/-/merge_requests/7';
+    await call('post_review', { runId, url, via: 'agent' });
+    const res = await call('post_review', { runId, url, via: 'agent', dryRun: false });
     const handoff = res.data.handoff as { kind: string; project: string; mergeRequestIid: number; notes: { body: string; position?: { new_path: string; new_line: number } }[] };
     expect(handoff).toMatchObject({ kind: 'gitlab-draft-notes', project: 'g/p', mergeRequestIid: 7 });
     expect(handoff.notes[0]?.position).toMatchObject({ new_path: 'src/cart.js', new_line: 4 });

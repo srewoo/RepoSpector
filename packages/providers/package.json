@@ -1,0 +1,21 @@
+{
+  "name": "@repospector/providers",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Model providers called with the user's own API key (Anthropic, OpenAI, Gemini, Ollama). Used by the extension and CI mode; the MCP server uses the session's model instead.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./presets": { "types": "./dist/presets.d.ts", "default": "./dist/presets.js" },
+    "./models": { "types": "./dist/models.d.ts", "default": "./dist/models.js" },
+    "./types": { "types": "./dist/types.d.ts", "default": "./dist/types.js" },
+    "./retry": { "types": "./dist/retry.d.ts", "default": "./dist/retry.js" }
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.6.0",
+    "@repospector/pipeline": "0.1.0"
+  },
+  "sideEffects": false
+}

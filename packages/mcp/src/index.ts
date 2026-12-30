@@ -15,7 +15,7 @@ if (process.argv[2] === 'native') {
 }
 
 const { values } = parseArgs({
-  options: { repo: { type: 'string' }, version: { type: 'boolean', default: false } },
+  options: { repo: { type: 'string' }, 'model-transport': { type: 'string' }, version: { type: 'boolean', default: false } },
   strict: true,
 });
 
@@ -23,7 +23,9 @@ if (values.version) {
   console.log(VERSION);
 } else {
   try {
-    const server = await createServer({ root: values.repo ?? process.cwd() });
+    const transport = values['model-transport'] ?? process.env.REPOSPECTOR_MODEL_TRANSPORT;
+    if (transport !== undefined && transport !== 'handoff' && transport !== 'sampling') throw new Error('--model-transport must be handoff or sampling');
+    const server = await createServer({ root: values.repo ?? process.cwd(), ...(transport ? { modelTransport: transport } : {}) });
     await server.connect(new StdioServerTransport());
     console.error(`[repospector] MCP server ${VERSION} ready`);
   } catch (e) {

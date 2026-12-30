@@ -1,6 +1,27 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist/tsc", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": [] },
-  "include": ["src"],
-  "references": [{ "path": "../core" }]
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist/tsc",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": []
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../pipeline"
+    },
+    {
+      "path": "../providers"
+    }
+  ]
 }

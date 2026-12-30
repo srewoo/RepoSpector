@@ -1,5 +1,5 @@
 import { parseFeedbackJsonl, type FeedbackEntry, type ReviewTarget } from '@repospector/core';
-import type { RunRecord } from './engine.js';
+import type { RunRecord } from '@repospector/pipeline';
 
 /**
  * Run records in IndexedDB. Shared by the side panel, the offscreen document and the review worker
@@ -9,6 +9,8 @@ const DB = 'repospector';
 const RUNS = 'runs';
 const FEEDBACK = 'feedback';
 const KEEP_RUNS = 50;
+/** Reactions kept: about ten per kept run. Older ones drop out of the filter and the export. */
+export const KEEP_FEEDBACK = 500;
 
 export const RUN_CHANNEL = 'repospector-runs';
 
@@ -89,6 +91,16 @@ export async function pruneRuns(): Promise<void> {
   }
 }
 
+/** Deletes one run, with the diff and code excerpts a stopped run keeps. */
+export async function deleteRun(id: string): Promise<void> {
+  const db = await open();
+  try {
+    await done(db.transaction(RUNS, 'readwrite').objectStore(RUNS).delete(id));
+  } finally {
+    db.close();
+  }
+}
+
 /** How the user reacted, as shown in the panel; stored next to the core entry it maps to. */
 export type FeedbackChoice = 'useful' | 'not-useful' | 'not-relevant';
 
@@ -124,8 +136,14 @@ export async function loadFeedback(): Promise<FeedbackEntry[]> {
   return (await feedbackRows()).map((r) => r.entry);
 }
 
+/** Saves a reaction and drops the oldest beyond KEEP_FEEDBACK. */
 export async function putFeedback(row: FeedbackRow): Promise<void> {
-  await withFeedback('readwrite', (s) => done(s.put(row)));
+  await withFeedback('readwrite', async (s) => {
+    await done(s.put(row));
+    const all = (await done(s.getAll())) as Partial<FeedbackRow>[];
+    const at = (r: Partial<FeedbackRow>): string => r.entry?.at ?? '';
+    for (const old of all.sort((a, b) => at(b).localeCompare(at(a))).slice(KEEP_FEEDBACK)) s.delete(old.key as string);
+  });
 }
 
 export async function deleteFeedback(key: string): Promise<void> {

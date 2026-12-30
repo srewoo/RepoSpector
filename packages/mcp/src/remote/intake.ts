@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { assessRisk, calledNames, isSafeRepoPath, isSecretPath, parseUnifiedDiff, type ReviewTarget } from '@repospector/core';
+import { assessRisk, calledNames, isSafeRepoPath, isSecretPath, parseUnifiedDiff, splitDiffByFile, type ReviewTarget } from '@repospector/core';
 import { MAX_FILE_BYTES, MemorySource } from './memory-source.js';
 
 export class IntakeError extends Error {}
@@ -110,6 +110,25 @@ export function neededFiles(diff: string): string[] {
 /** Names the diff's added lines call, construct or extend: where they are defined is repository context. */
 export function definitionNames(diff: string): string[] {
   return calledNames(diff).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
+}
+
+const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/**
+ * The head-commit lines a file's diff hunks show (context and added lines), by line number: all
+ * that is known of a file too large to provide whole. Empty if the diff has no such file.
+ */
+export function headLinesFromDiff(diff: string, path: string): Map<number, string> {
+  const files = parseUnifiedDiff(diff);
+  const chunk = splitDiffByFile(diff)[files.findIndex((f) => f.path === path)] ?? '';
+  const known = new Map<number, string>();
+  let next = 0;
+  for (const line of chunk.split('\n')) {
+    const hunk = HUNK.exec(line);
+    if (hunk) next = Number(hunk[1]);
+    else if (next > 0 && (line.startsWith(' ') || line.startsWith('+'))) known.set(next++, line.slice(1));
+  }
+  return known;
 }
 
 export interface FilesResult {

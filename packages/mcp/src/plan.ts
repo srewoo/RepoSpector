@@ -50,6 +50,8 @@ export interface ReviewPlan {
   readonly skipped: SkippedFile[];
   /** Files left out of the context pack because of size limits. */
   readonly notIncluded: string[];
+  /** Reviewed files known only from their diff hunks (too large to provide whole); absent when none. */
+  readonly diffOnly?: string[];
   /** The context pack in pages that fit an agent's tool-result limit (diff, then definitions, then rules). */
   readonly contextPages: string[];
   /** Functions, classes and fields the reviewed diff defines, changes or removes: lookup targets for get_context. */
@@ -65,6 +67,19 @@ export interface ReviewPlan {
   readonly incremental?: { readonly since: string; readonly files: string[] } | undefined;
   /** Issue and ticket references (#12, owner/repo#12, ABC-123) in the title, description, branch or commits: fetch them and call provide_issues. */
   readonly ticketRefs: string[];
+  /** What the review pipeline reads besides the diff (server-side only, never returned to the agent). */
+  readonly inputs: PipelineInputs;
+}
+
+export interface PipelineInputs {
+  /** Pull request title, or the newest commit subject of a local review. */
+  readonly title: string;
+  /** Pull request description (untrusted); empty for a local review. */
+  readonly description: string;
+  /** Team rules as they are in the reviewed revision. */
+  readonly rules: { readonly text: string; readonly files: string[] };
+  /** Code of what the diff calls, from other files; empty when none was found or looked up. */
+  readonly definitionsText: string;
 }
 
 function untrackedDiff(path: string, lines: readonly string[]): string {
@@ -72,14 +87,13 @@ function untrackedDiff(path: string, lines: readonly string[]): string {
   return `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`;
 }
 
-export async function readRules(source: ReviewSource): Promise<string> {
+export async function readRules(source: ReviewSource): Promise<{ text: string; files: string[] }> {
   await source.preload(RULE_FILES);
-  return RULE_FILES.flatMap((p) => {
+  const found = RULE_FILES.flatMap((p) => {
     const lines = source.lines(p);
-    return lines ? [`--- ${p} ---\n${lines.join('\n')}`] : [];
-  })
-    .join('\n\n')
-    .slice(0, MAX_RULES_CHARS);
+    return lines ? [{ path: p, text: `--- ${p} ---\n${lines.join('\n')}` }] : [];
+  });
+  return { text: found.map((f) => f.text).join('\n\n').slice(0, MAX_RULES_CHARS), files: found.map((f) => f.path) };
 }
 
 /**
@@ -121,9 +135,56 @@ export interface PlanInput {
   readonly refText?: string | undefined;
   /** Host for issue URLs in refText (github.com, gitlab.example.com). */
   readonly refHost?: string | undefined;
+  /** Changed files known only from their diff hunks (too large for the agent to provide whole). */
+  readonly diffOnly?: readonly string[] | undefined;
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
 }
 
 const DEFINITIONS_PREFACE = DEFINITIONS_ADDENDUM.replace('<definitions>', 'The repository content of kind "definitions"');
+
+type Risk = ReturnType<typeof assessRisk>;
+
+interface Included {
+  readonly file: DiffFile;
+  readonly chunk: string;
+}
+
+/** The reviewable files that can be read and fit the pack; the others are recorded in skipped or notIncluded. */
+async function fitFiles(rawDiff: string, parsed: readonly DiffFile[], risk: Risk, source: ReviewSource, skipped: SkippedFile[], notIncluded: string[]): Promise<Included[]> {
+  const chunks = splitDiffByFile(rawDiff);
+  await source.preload(risk.reviewable.map((f) => f.path));
+  const included: Included[] = [];
+  let size = 0;
+  for (const file of risk.reviewable) {
+    const chunk = chunks[parsed.indexOf(file)] ?? '';
+    if (source.lineCount(file.path) === undefined) skipped.push({ path: file.path, reason: UNREADABLE });
+    else if (size + chunk.length > MAX_PACK_CHARS) notIncluded.push(file.path);
+    else {
+      included.push({ file, chunk });
+      size += chunk.length;
+    }
+  }
+  return included;
+}
+
+/** The paged context pack: the diff, then the definitions, then the team rules. */
+function packPages(included: readonly Included[], diffOnly: readonly string[], definitions: string, rules: string): string[] {
+  const diffPreface = diffOnly.length
+    ? `Reviewed from the diff only (too large to provide whole): ${diffOnly.join(', ')}. Only the lines their hunks show are known; cite only those lines, and read the rest of these files at the head commit yourself if you need it.`
+    : undefined;
+  return buildPages([
+    { kind: 'diff', parts: included.map((i) => redactSecrets(i.chunk)), preface: diffPreface },
+    ...(definitions ? [{ kind: 'definitions', parts: definitions.split(/(?=^### )/m), preface: DEFINITIONS_PREFACE }] : []),
+    ...(rules ? [{ kind: 'team-rules', parts: [redactSecrets(rules)] }] : []),
+  ]);
+}
+
+function pipelineInputs(input: PlanInput, rules: { text: string; files: string[] }, definitionsText: string): PipelineInputs {
+  return { title: (input.title ?? '').slice(0, 500), description: input.description ?? '', rules: { text: redactSecrets(rules.text), files: rules.files }, definitionsText };
+}
+
+const plannedFile = ({ file: f }: Included): PlannedFile => ({ path: f.path, status: f.status, addedLines: f.addedLines.length, removedLines: f.removedCount });
 
 /** Shared by local and remote reviews: risk, the files that fit, the paged context pack, specialists. */
 export async function assemblePlan(input: PlanInput): Promise<ReviewPlan> {
@@ -131,32 +192,13 @@ export async function assemblePlan(input: PlanInput): Promise<ReviewPlan> {
   const notIncluded = [...(input.notIncluded ?? [])];
   const rawDiff = input.onlyFiles ? restrictDiff(input.rawDiff, input.onlyFiles.files) : input.rawDiff;
   const parsed = parseUnifiedDiff(rawDiff);
-  const chunks = splitDiffByFile(rawDiff);
   const risk = assessRisk(parsed);
   skipped.push(...risk.skipped);
-  await input.source.preload(risk.reviewable.map((f) => f.path));
-
-  const included: { file: DiffFile; chunk: string }[] = [];
-  let size = 0;
-  for (const file of risk.reviewable) {
-    const chunk = chunks[parsed.indexOf(file)] ?? '';
-    if (input.source.lineCount(file.path) === undefined) skipped.push({ path: file.path, reason: UNREADABLE });
-    else if (size + chunk.length > MAX_PACK_CHARS) notIncluded.push(file.path);
-    else {
-      included.push({ file, chunk });
-      size += chunk.length;
-    }
-  }
-
+  const included = await fitFiles(rawDiff, parsed, risk, input.source, skipped, notIncluded);
   const rules = await readRules(input.source);
   const reviewed = included.map((i) => i.chunk).join('');
   const defs = input.definitions && included.length ? await input.definitions(reviewed) : undefined;
-  const contextPages = buildPages([
-    { kind: 'diff', parts: included.map((i) => redactSecrets(i.chunk)) },
-    ...(defs?.text ? [{ kind: 'definitions', parts: defs.text.split(/(?=^### )/m), preface: DEFINITIONS_PREFACE }] : []),
-    ...(rules ? [{ kind: 'team-rules', parts: [redactSecrets(rules)] }] : []),
-  ]);
-
+  const diffOnly = included.map((i) => i.file.path).filter((p) => input.diffOnly?.includes(p));
   // Tier from what is actually reviewed, so unreadable or excluded files do not inflate it.
   const tier = included.length === 0 ? 'skip' : risk.tier;
   return {
@@ -164,11 +206,12 @@ export async function assemblePlan(input: PlanInput): Promise<ReviewPlan> {
     head: input.head,
     tier,
     reasons: risk.reasons,
-    specialists: selectSpecialists({ tier, depth: input.depth, hasRules: rules.length > 0, hasIssue: false }),
-    files: included.map(({ file: f }) => ({ path: f.path, status: f.status, addedLines: f.addedLines.length, removedLines: f.removedCount })),
+    specialists: selectSpecialists({ tier, depth: input.depth, hasRules: rules.text.length > 0, hasIssue: false }),
+    files: included.map(plannedFile),
     skipped,
     notIncluded,
-    contextPages,
+    ...(diffOnly.length ? { diffOnly } : {}),
+    contextPages: packPages(included, diffOnly, defs?.text ?? '', rules.text),
     changedSymbols: changedSymbols(reviewed),
     ...(defs ? { definitions: defs.summary } : {}),
     source: input.source,
@@ -176,6 +219,7 @@ export async function assemblePlan(input: PlanInput): Promise<ReviewPlan> {
     reviewedDiff: reviewed,
     ...(input.onlyFiles ? { incremental: { since: input.onlyFiles.since, files: [...input.onlyFiles.files].sort() } } : {}),
     ticketRefs: extractIssueRefs(input.refText ?? '', input.refHost ?? 'github.com').map(issueRefLabel),
+    inputs: pipelineInputs(input, rules, defs?.text ?? ''),
   };
 }
 
@@ -193,6 +237,7 @@ export async function buildPlan(repo: GitRepo, base: string | undefined, head: H
   return assemblePlan({
     ...(onlyFiles ? { onlyFiles } : {}),
     refText: await repo.refText(baseSha, headSha),
+    title: await repo.newestSubject(baseSha, headSha),
     baseSha,
     head: headSha,
     rawDiff,

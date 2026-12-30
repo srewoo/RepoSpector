@@ -1,0 +1,471 @@
+[
+ {
+  "url": "https://github.com/vitejs/vite/pull/20924",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and lines 136-138 verified; the handler returns RegExp-containing builtins and `createIsBuiltin` calls `.test` on every non-string, matching the fix diff.",
+  "proposed_comment": "The new `getBuiltins` invoke handler returns `config.resolve.builtins` as is, but that list can contain RegExp objects, which JSON serialization turns into `{}`. A module runner whose transport serializes to JSON then builds a matcher that calls `.test` on plain objects, so module fetching breaks."
+ },
+ {
+  "url": "https://github.com/vuejs/core/pull/13825",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and lines verified; the value is wrapped before the `el.$html` comparison and the fix diff and its test confirm the constant rewrite.",
+  "proposed_comment": "`setHtml` now wraps the value with `unsafeToTrustedHTML` before comparing it with the cached `el.$html`. In browsers with Trusted Types each call returns a new object, so the comparison never matches and `innerHTML` is rewritten on every effect re-run even when the HTML is unchanged, discarding DOM state inside the element."
+ },
+ {
+  "url": "https://github.com/vuejs/core/pull/14985",
+  "language": "typescript",
+  "verdict": "correct",
+  "reason": "Revert, #15039 and lines 138-144 verified; although the revert calls the old tracking intentional, it was a behaviour break in a patch release. Comment widened to include the case that was actually reported (a child's exposed template ref).",
+  "proposed_comment": "Pausing tracking around the function ref call means reactive values read inside the callback are no longer dependencies of the render effect. A function ref that uses reactive state to decide where to store the element stops re-running when that state changes."
+ },
+ {
+  "url": "https://github.com/sveltejs/kit/pull/15861",
+  "language": "typescript",
+  "verdict": "correct",
+  "reason": "Metadata, quote, regex and lines verified; severity lowered High to Medium because only ids that both start and end with a route group are affected.",
+  "proposed_comment": "`root_group_pattern` uses a greedy `.+`, so it also matches ids that merely start and end with a group, such as `/(a)/about/(b)`. Those routes get the pattern `^\\/$` and can no longer be reached at their real path."
+ },
+ {
+  "url": "https://github.com/sveltejs/kit/pull/17096",
+  "language": "typescript",
+  "verdict": "drop",
+  "reason": "Mechanism confirmed by issue 17224, the trailing-slash analysis in a comment on the revert, and the code at lines 50-58: the slash mismatch predates the PR but the added skip of the metadata file exposed it. Quote extended to include the closed regression issue. Dropped after verification: the mismatch predates the PR, which only exposed it; the revert does not name the mechanism.",
+  "proposed_comment": "Keeping `route_meta_data.json` means unchanged routes are no longer regenerated, but the cleanup loop still deletes the root route's `$types.d.ts`: its `expected_directories` entry is `src/routes/` with a trailing slash while the file's dirname is `src/routes`. After a repeated sync the file is gone, so root `PageProps` and `LayoutProps` cannot be imported."
+ },
+ {
+  "url": "https://github.com/withastro/astro/pull/15595",
+  "language": "typescript",
+  "verdict": "correct",
+  "reason": "Metadata, quote, lines and the updated config docs verified. Reworded 'every cross-origin unsafe request' because requests without Origin or Sec-Fetch-Site are still allowed.",
+  "proposed_comment": "The rewritten check no longer looks at `Content-Type`, so every cross-origin unsafe request is rejected, including `application/json` API calls that were previously allowed and that the updated docs still describe as outside the check. Legitimate cross-origin JSON POST, PATCH, PUT and DELETE requests now get a 403."
+ },
+ {
+  "url": "https://github.com/withastro/astro/pull/17603",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and lines 170-178 verified; the fix adds exactly the missing `muted` property assignment in the function the PR added.",
+  "proposed_comment": "`reifyMediaElements` copies the `muted` attribute with `setAttribute` onto an element made by `createElement`, which only sets `defaultMuted`; the `muted` property stays false. After a client-side navigation, a `<video muted>` or `<audio muted>` element can play with sound."
+ },
+ {
+  "url": "https://github.com/TanStack/query/pull/10444",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and both line ranges verified; the added `!syncData` guard removes the fetch that set `dataUpdatedAt`, matching the fix.",
+  "proposed_comment": "Skipping `query.fetch()` when the promise data is synchronously available also skips what set `dataUpdatedAt`, and the new pending-to-success transition does not set it. A query dehydrated while pending and resolved before hydration ends up successful with `dataUpdatedAt` 0, so it is treated as immediately stale."
+ },
+ {
+  "url": "https://github.com/TanStack/virtual/pull/1105",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and lines verified; the `scrollToIndex` retry loop at the merge commit recomputes with 'start' and jumps the visible item as described.",
+  "proposed_comment": "When `align` is `auto` and the item is already visible, this now returns `'start'` with the current scroll offset. The caller then recomputes the target from the item's start, so `scrollToIndex` on a visible item jumps it to the top instead of leaving the scroll position alone."
+ },
+ {
+  "url": "https://github.com/TanStack/virtual/pull/1085",
+  "language": "typescript",
+  "verdict": "correct",
+  "reason": "Revert, lines 649-653 and issue 1092 verified: the reported loop is from an inline `getItemKey`, the only function among the memo dependencies, so the comment now names it instead of 'any option dependency'.",
+  "proposed_comment": "Calling `this.notify` from the `onChange` of the measurement options memo fires a framework update while measurements are being computed during render. When any option dependency changes identity between renders, this re-renders again and can loop indefinitely."
+ },
+ {
+  "url": "https://github.com/elastic/kibana/pull/256769",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and line 330 verified; the fix only memoizes this prop, confirming the mechanism.",
+  "proposed_comment": "`unitsCountFilter={dsl.isNotAttack()}` creates a new object on every render and passes it into the grouping component, which uses it to build its query. The attacks table section keeps re-rendering and refetching and stays in the loading state."
+ },
+ {
+  "url": "https://github.com/toeverything/AFFiNE/pull/14061",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote and lines 86-89 verified; `postFormJson` always passes headers, so `Accept` is dropped for the GitHub token request.",
+  "proposed_comment": "In `fetchJson`, `...init` is spread after the merged `headers`, so whenever `init.headers` is given it replaces the object and drops `Accept: application/json`. GitHub's token endpoint then answers form-encoded, JSON parsing fails, and GitHub sign-in breaks."
+ },
+ {
+  "url": "https://github.com/nestjs/nest/pull/17430",
+  "language": "typescript",
+  "verdict": "correct",
+  "reason": "Issue 17462 and the fix confirm the regression. Quote extended to a passage that names the harm, comment narrowed to lazily loaded dynamic modules, and severity lowered to Medium (lazy loading plus nested dynamic imports).",
+  "proposed_comment": "`lazy && !moduleInserted` returns early for any module already in the container, but the imports of a dynamic module are registered in the container before the scanner visits them. When a lazily loaded module imports another `DynamicModule`, that import is never scanned and its providers cannot be resolved."
+ },
+ {
+  "url": "https://github.com/immich-app/immich/pull/29210",
+  "language": "typescript",
+  "verdict": "keep",
+  "reason": "Metadata, quote, line 218 and issue 32037 verified; the `$derived` to `$state` change is in the original diff and is what the fix restores.",
+  "proposed_comment": "Changing `album` from `$derived(data.album)` to `$state(data.album)` captures only the initial value. When `data` changes, for example on navigation to another album or on invalidation, the page keeps showing the old album."
+ },
+ {
+  "url": "https://github.com/immich-app/immich/pull/25212",
+  "language": "typescript",
+  "verdict": "drop",
+  "reason": "Verified that the deleted AlbumUsersModal was opened in the app and rendered contributor counts, that the merged modal does not, and that issue 34197 and the fix treat this as a regression rather than a product removal. Dropped after verification: a feature lost in a large refactor, not a code defect in the changed logic.",
+  "proposed_comment": "The removed `AlbumUsersModal` showed each user's contributed asset count from `album.contributorCounts`, but the people list in the merged options modal renders only avatar, name and role. Users can no longer see how many items each member of a shared album added."
+ },
+ {
+  "url": "https://github.com/ansible/ansible/pull/86143",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified metadata and quote; BusyBox modify_user with update_password=always writes the '*' default over an ordinary hash. Lines and severity fit.",
+  "proposed_comment": "In `_build_password_string`, when no `password` parameter is given and the current hash is an ordinary one (not starting with `!`), `password` stays at the `*` default. `modify_user` then sees a change and, with the default `update_password=always`, overwrites the user's existing password hash with `*`, disabling password login."
+ },
+ {
+  "url": "https://github.com/ansible/ansible/pull/85767",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified metadata and quote; the unguarded kldstat probe at 72-80 is added by the original and the fix guards it on role != guest.",
+  "proposed_comment": "The `kldstat -q -m vmm` probe runs unconditionally and overwrites `virtualization_type`/`virtualization_role` with `bhyve`/`host` even when the machine was already detected as a guest. A jail on a bhyve host sees the host's vmm module and is reported as the hypervisor instead of a jail guest."
+ },
+ {
+  "url": "https://github.com/ansible/ansible/pull/86793",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Fix body says 'Introduced in #86793' and its changelog says yes/no were 'accidentally removed' for direct callers, so it is called a bug rather than the intended deprecation. Redirect branch checked in the merged urls.py.",
+  "proposed_comment": "Dropping `'yes'`/`'no'` from `redirect_request` also affects direct Python callers of `Request`, `open_url` and `fetch_url`, which never went through argspec validation or saw a deprecation warning. A caller passing `follow_redirects='yes'` now falls into the invalid-value branch and gets an `HTTPError` instead of having the redirect followed."
+ },
+ {
+  "url": "https://github.com/celery/celery/pull/9953",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Quote names the original; discussion 10018 confirms 'pool is closed' errors under the threads pool, and the fix limits close_pool to prefork.",
+  "proposed_comment": "`conn.close_pool()` in `_close_database` destroys the whole process-wide Django connection pool after tasks. Under thread, gevent or eventlet worker pools that connection pool is shared by concurrently running tasks, so one task finishing tears it down underneath the others."
+ },
+ {
+  "url": "https://github.com/celery/celery/pull/10756",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Checked the existing _regen.map(), which replaces self.__it and the cache; the added eager iter(self.__it) at 247 keeps the old source. The fix diff matches.",
+  "proposed_comment": "`__iter__` now captures `iter(self.__it)` before replaying cached items, but `map()` replaces `self.__it` with a mapped source. If `map()` is called while a loop is still yielding cached items, the loop keeps pulling from the old, unmapped iterator and appends elements to the cache without `func` applied."
+ },
+ {
+  "url": "https://github.com/celery/celery/pull/10646",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified metadata, quote and the head-normalisation loop; the fix PR confirms IndexError from freeze() and None from apply_async().",
+  "proposed_comment": "The head normalisation in `prepare_steps` strips an empty group whenever `len(steps) > 1`, but the following step may be an empty chain that is then spliced into nothing. For `chain(group(), chain())` no step remains, so `freeze()` raises `IndexError` on `results[0]` and `apply_async()` returns `None` instead of a `GroupResult`."
+ },
+ {
+  "url": "https://github.com/matplotlib/matplotlib/pull/30597",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified line 381 uses self.colorizer while the guard uses self._colorizer; quote and fix diff match.",
+  "proposed_comment": "`_ColorizerInterface.get_clim` returns `self.colorizer.norm...`, but `colorizer` is a property only `ColorizingArtist` defines; the guard just above uses `self._colorizer`. Calling `get_clim()` on a plain `ScalarMappable` now raises `AttributeError`."
+ },
+ {
+  "url": "https://github.com/matplotlib/matplotlib/pull/30591",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified the added __del__ and attribute initialisation; the fix PR describes the AttributeError after a failed constructor.",
+  "proposed_comment": "The new `AxesWidget.__del__` assumes `__init__` ran and set `_blit_background_id`. If a widget constructor fails before reaching it, for example on an unexpected keyword argument, the finalizer raises `AttributeError` during garbage collection and emits an unraisable-exception warning."
+ },
+ {
+  "url": "https://github.com/pytest-dev/pytest/pull/13575",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified both added hunks: the early exit matches only --version and the hook requires version > 1.",
+  "proposed_comment": "The early exit only matches `--version`, while `pytest_cmdline_main` now handles the version option only when `config.option.version > 1`. A single `-V` therefore matches neither path, so `pytest -V` no longer prints the version and proceeds to run the test session."
+ },
+ {
+  "url": "https://github.com/home-assistant/core/pull/183266",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Traced the merged file: HTTPError escapes _update_source into _handle_errors, which sets state OFF. The same handler already catches (SOAPError, HTTPError), so a reviewer could infer the library behaviour; fix PR confirms it.",
+  "proposed_comment": "`_update_source` only catches `SOAPError` when probing `list_inputs()`, but a TV without that optional service can answer with an `HTTPError`. It then escapes on every poll into the generic error handling, which marks a switched-on TV as off, so commands such as turn off stop working."
+ },
+ {
+  "url": "https://github.com/home-assistant/core/pull/156446",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified the helper keeps base_schema output and that trigger.py then validates the result with the platform schema; fix PR confirms.",
+  "proposed_comment": "`move_options_fields_to_top_level` keeps the output of `base_schema(new_config)`, which converts fields such as `variables` and a templated `enabled` into objects. The platform schema validates these keys again and rejects the converted values, so a new-style trigger using them fails validation and the automation is disabled."
+ },
+ {
+  "url": "https://github.com/huggingface/transformers/pull/44860",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified position_ids became a named parameter and is not forwarded; fix adds it back to the attention call in both files.",
+  "proposed_comment": "`position_ids` is now a named parameter of the attention `forward`, so it is no longer part of `**kwargs` and never reaches `attention_interface`. FlashAttention therefore cannot detect packed (padding-free) sequences and lets tokens attend across document boundaries."
+ },
+ {
+  "url": "https://github.com/huggingface/transformers/pull/46850",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Checked masking_utils at the merge commit: create_causal_mask without layer_idx picks a full-attention layer, while padding uses layer_idx=0. The mechanism is supported by the original code, not only the fix PR.",
+  "proposed_comment": "`create_masks_for_vision_model` sizes the padded `block_sequence_ids` with a hard-coded `layer_idx=0`, but the sliding mask built by `create_causal_mask` without `layer_idx` uses a full-attention layer. With a `StaticCache` whose length exceeds the sliding window these lengths differ, and the block overlay indexes out of bounds."
+ },
+ {
+  "url": "https://github.com/scikit-learn/scikit-learn/pull/33959",
+  "language": "python",
+  "verdict": "keep",
+  "reason": "Verified _make_indexable returns nw.from_native and the fix reverts that line because CV tools passed narwhals objects to estimators.",
+  "proposed_comment": "`_make_indexable` now returns `nw.from_native(...)` for dataframes and series, so `indexable` changes the input type. Cross-validation utilities will pass narwhals objects instead of the user's native dataframe to estimators, breaking estimators that rely on the pandas or polars API."
+ },
+ {
+  "url": "https://github.com/zulip/zulip/pull/36208",
+  "language": "python",
+  "verdict": "drop",
+  "reason": "Traced the path: internal_send_private_message catches the recipient error and only logs it, so the operation does not break, and the original diff adds no send inside deactivation itself. Removed both claims and lowered High to Low. Dropped after verification: the only traced effect is a logged exception.",
+  "proposed_comment": "`send_user_profile_update_notification` sends a direct message without checking `user_profile.is_active`. When the change being announced is made to a deactivated user, or is the deactivation itself, sending the message to that account raises an exception and breaks the operation."
+ },
+ {
+  "url": "https://github.com/hashicorp/terraform/pull/37886",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Metadata, quote and diff verified: line 104 changed the range to s2.RootOutputValues and the fix restores s. No change.",
+  "proposed_comment": "RootOutputValuesEqual now ranges over s2.RootOutputValues and looks each key up in s2 again, so it compares s2 with itself. Whenever both states have the same number of root outputs it returns true even if values, sensitivity or names differ, so output-only changes are treated as no change."
+ },
+ {
+  "url": "https://github.com/open-telemetry/opentelemetry-collector-contrib/pull/44318",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Metadata, quote and diff verified; Validate still requires only client_secret, and an empty key passes the JWT constructor, so failure is at token fetch. No change.",
+  "proposed_comment": "The `client_credentials`/empty grant type case calls newJwtGrantTypeConfig, the same constructor as the JWT bearer case, instead of building a client-credentials config. Existing setups with only client_id and client_secret will go through the JWT bearer flow, which needs a private key, and can no longer authenticate."
+ },
+ {
+  "url": "https://github.com/grpc/grpc-go/pull/9134",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Metadata, quote and diff verified: line 96 switched to MatchString and the fix anchors the RBAC regex that used plain regexp.Compile. No change.",
+  "proposed_comment": "HeaderRegexMatcher.Match now uses MatchString, which succeeds on a partial match, so it relies on every caller anchoring the regex. The RBAC header matcher still builds it with plain regexp.Compile, so a safe_regex rule now matches any header value that merely contains the pattern, which can let requests through authorization policies."
+ },
+ {
+  "url": "https://github.com/nats-io/nats-server/pull/7116",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "The removed fallback is confirmed, but before the PR leafnodes were accepted without any credential check, so the comment now says correct credentials are rejected. Dropped the 700-704 location, which belongs to the intended no-auth handling.",
+  "proposed_comment": "Removing the trailing LEAF fallback means a leafnode connecting to a server that requires only simple top-level auth (for example `authorization { token }`) now reaches `return false`, because the token/user comparison above handles CLIENT connections only. Leafnodes that used to be accepted in this setup are now rejected with an authorization error."
+ },
+ {
+  "url": "https://github.com/nats-io/nats-server/pull/7928",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Metadata, quote, diff and race trace verified: the writes to osa.Config.Sources at 7687-7689 are what the fix removes. No change.",
+  "proposed_comment": "setIndexName is called on osa.Config.Sources, which are the StreamSource objects of the existing or in-flight assignment and are shared with the running stream. A stream create request for an existing stream therefore writes iname while source consumer setup may be reading it concurrently, which is a data race."
+ },
+ {
+  "url": "https://github.com/nats-io/nats-server/pull/7387",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "Race confirmed by the fix's detector trace and the unlocked call at 6841. Removed the inferred 'wrong delete map' consequence and lowered High to Medium.",
+  "proposed_comment": "syncBlocks calls fs.deleteMap() before taking fs.mu or any block lock, although deleteMap iterates fs.blks and every mb.dmap and documents that blocks must be read locked. A concurrent purge, delete or publish can mutate these while compaction is reading them, a data race that can yield a wrong delete map."
+ },
+ {
+  "url": "https://github.com/open-telemetry/opentelemetry-collector-contrib/pull/49834",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "Metadata, quote and diff verified. Removed the remediation advice from the comment, which mirrored the fix.",
+  "proposed_comment": "Removing flushTimeout and the context.WithTimeout in flushBulkIndexer drops the only place the sync bulk indexer applied the configured `timeout`. A stalled Elasticsearch request can now block the flush indefinitely; the timeout should be applied to each attempt rather than removed."
+ },
+ {
+  "url": "https://github.com/influxdata/telegraf/pull/18374",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "Verified the change from status filters to empty ListOptions. Lowered High to Medium because only configurations that include non-running states are affected.",
+  "proposed_comment": "ContainerList is now called with empty ListOptions, and without All or a status filter the Docker daemon returns only running containers. Stopped states such as exited, created or dead that are listed in container_state_include never reach the client-side state filter, so no metrics are emitted for them."
+ },
+ {
+  "url": "https://github.com/pingcap/tidb/pull/66071",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Verified that getBuilder(egCtx) builds wrappers that store ctx and that the fix rebinds them to pp.ctx. No change.",
+  "proposed_comment": "getBuilder is given egCtx, and the parquet wrappers it builds keep that context for later reads. errgroup cancels egCtx once eg.Wait() returns, so subsequent reads through these column readers can fail with `context canceled`; the readers need the parser's lifetime context."
+ },
+ {
+  "url": "https://github.com/opentofu/opentofu/pull/3967",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "Read evalReplaceTriggeredByExpr, ParseInstanceKey and go-cty: unknown string panics, but unknown number only returns an error, so the count.index panic example was wrong. Rewritten around each.key, matching the linked crash report.",
+  "proposed_comment": "Validation sets count.index and each.key to unknown values, which evalReplaceTriggeredByExpr places directly into an index traversal and parses as an instance key, which needs a known value. A configuration such as `replace_triggered_by = [test_instance.a[count.index].value]` makes `validate` panic."
+ },
+ {
+  "url": "https://github.com/kubernetes/kubernetes/pull/134514",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Verified the lock held across backoffEnsureLease and taken by Stop in the original diff; hook ordering outside the diff is confirmed by the fix PR and its test. No change.",
+  "proposed_comment": "sync holds reconcilingLock while backoffEnsureLease retries until its context is done, and Stop, called from the pre-shutdown hook, blocks on that same lock before that context is canceled. If the lease can never be created (for example an invalid label value from a long hostname), kube-apiserver hangs on SIGTERM."
+ },
+ {
+  "url": "https://github.com/dapr/dapr/pull/9523",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "Verified LoadDefaultConfiguration contents and the replaced lines. Narrowed 'every field loses its default' to the built-in defaults.",
+  "proposed_comment": "LoadKubernetesConfiguration now unmarshals into a zero-value Configuration instead of LoadDefaultConfiguration(), so every field the operator's Configuration omits loses its default. Sidecars in Kubernetes get different behaviour, for example service invocation access control becoming restrictive."
+ },
+ {
+  "url": "https://github.com/VictoriaMetrics/VictoriaMetrics/pull/10854",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Verified that the original replaced `v =` with `v :=` inside the new closure and the fix restores `v =`. No change.",
+  "proposed_comment": "`v :=` inside copyTimeSeriesIfNeeded declares a new local that shadows the outer `v`, so the outer pointer stays nil and the deferred function never returns the slice to tssPool. Every push that copies the series (relabeling or stream aggregation) allocates instead of reusing, raising CPU and memory use."
+ },
+ {
+  "url": "https://github.com/cockroachdb/cockroach/pull/168518",
+  "language": "go",
+  "verdict": "keep",
+  "reason": "Read the file at the merge commit: Build() uses len(txnMap) after the original re-keyed txnMap at 78-83, and the fix changes only that count. No change.",
+  "proposed_comment": "txnMap is now keyed by (fingerprint ID, aggregatedTs), but Build() still derives FingerprintCount from len(txnMap). A transaction fingerprint that appears in several aggregation windows is counted once per window, inflating the reported fingerprint count."
+ },
+ {
+  "url": "https://github.com/caddyserver/caddy/pull/8223",
+  "language": "go",
+  "verdict": "correct",
+  "reason": "Quote extended to include the consequence sentence. Comment now says redirect following must be enabled and no longer implies the TLS private key is received.",
+  "proposed_comment": "When a health check redirect changes scheme or host, the dial override is cleared but the request still carries the configured health-check headers and uses the same transport with its TLS client credentials. A backend that returns a cross-origin redirect can therefore receive those secrets at a destination it chooses."
+ },
+ {
+  "url": "https://github.com/netty/netty/pull/16548",
+  "language": "java",
+  "verdict": "correct",
+  "reason": "Merge date, size, quote, issue 16799 and original diff check out: discardReadComponents/discardReadBytes keep a stale lastAccessedIndex. Noted the out-of-bounds outcome in the comment and added the discardReadBytes location (1971-1975).",
+  "proposed_comment": "findComponentForRead scans forward from lastAccessedIndex and returns the first component whose endOffset exceeds the offset, without checking the component's start. discardReadComponents/discardReadBytes keep lastAccessedIndex when lastAccessed survives even though earlier components are removed, so the stale index skips the right component and readByte returns wrong data."
+ },
+ {
+  "url": "https://github.com/apache/camel/pull/26467",
+  "language": "java",
+  "verdict": "drop",
+  "reason": "The claimed mechanism is false: ModelWriter, JavaDslModelWriter and YamlModelWriter serialize the model definition (camel-core-model), whose getters are plain fields that the component setters never touch; the reifier only copies definition to component. The fix PR repeats an automated review comment that the code does not support.",
+  "proposed_comment": "The four algorithm setters now store the resolved W3C URI, so the getters no longer return what was configured. Model serialization compares them with constant-name defaults such as AES_256_GCM to decide what to omit, so a route using the defaults is now written out with all these attributes set to URIs and does not round-trip."
+ },
+ {
+  "url": "https://github.com/apache/camel/pull/27745",
+  "language": "java",
+  "verdict": "keep",
+  "reason": "Original adds a re-run of all templated routes on reload, and the fix PR names a routeId-less duplicate as a regression from it. The comment covers only that regression, not the one from 27751.",
+  "proposed_comment": "updateTemplatedRoutesToCamelContext re-runs every templated route on reload, but replacement of an existing route only works when the templatedRoute has a routeId. With removeAllRoutes=false, a templatedRoute without routeId is added again with a new generated id on each reload, giving duplicate routes or 'multiple consumers' failures."
+ },
+ {
+  "url": "https://github.com/apache/lucene/pull/15021",
+  "language": "java",
+  "verdict": "keep",
+  "reason": "Line 117 folds scores[i + 1] instead of scores[i + 2], introduced by the original diff; fix is that one line and names 15021.",
+  "proposed_comment": "In the tail block of the float scorer's bulkScore, the remaining > 2 branch writes scores[i + 2] but folds scores[i + 1] into maxScore. When three nodes remain and the third scores highest, the returned maximum is too low."
+ },
+ {
+  "url": "https://github.com/apache/lucene/pull/15722",
+  "language": "java",
+  "verdict": "drop",
+  "reason": "Loop bound defect confirmed at lines 100-103 and the fix says it was introduced in 15722. Lowered severity to Low: it needs a caller passing numOrds larger than the array, and no actual failure is reported. Dropped after verification: no reported failure; needs a caller passing an out-of-range size.",
+  "proposed_comment": "prefetch computes finalNumOrds = min(numOrds, ordsToPrefetch.length) but the float loop iterates up to numOrds. When numOrds is larger than the array passed in, this throws ArrayIndexOutOfBoundsException."
+ },
+ {
+  "url": "https://github.com/apache/lucene/pull/15760",
+  "language": "java",
+  "verdict": "keep",
+  "reason": "decodeLong at 116-130 is new in the original and throws for other widths; the fix PR shows the HalfFloatPoint stack trace and names 15760.",
+  "proposed_comment": "decodeLong only handles 4-byte and 8-byte packed values and throws IllegalArgumentException otherwise. Point fields of other widths, such as HalfFloatPoint with 2 bytes, make stats retrieval fail and crash the query that asked for it."
+ },
+ {
+  "url": "https://github.com/apache/rocketmq/pull/9913",
+  "language": "java",
+  "verdict": "keep",
+  "reason": "The added unbounded join() is the defect and fix PR 11745 traces the buffer-fetch-pool self-deadlock to it through ConsumerLagCalculator. A reviewer needs the tiered store's executor model, but the blocking call is in the diff.",
+  "proposed_comment": "The new synchronous getMessageStoreTimeStamp blocks with an unbounded join() on a tiered-store read. Callers that already run on the buffer fetch executor (such as pop lag calculation) then wait for a completion scheduled on that same pool, which can self-deadlock and stall all fetches."
+ },
+ {
+  "url": "https://github.com/apache/rocketmq/pull/9521",
+  "language": "java",
+  "verdict": "correct",
+  "reason": "Fix PR and linked issue 10425 name the skipped-batch defect caused by 9521, and RouteInfoManager's DataVersion check supports it. Extended the quote to include the sentences describing the bug; lowered severity to Medium because split registration is opt-in.",
+  "proposed_comment": "Removing nextVersion() makes every split registration batch carry the same DataVersion. The name server records the version after the first batch and then treats later batches as unchanged, so route data for existing topics in those batches is not updated."
+ },
+ {
+  "url": "https://github.com/gradle/gradle/pull/38047",
+  "language": "java",
+  "verdict": "keep",
+  "reason": "The nested map() at lines 63-68 is in the original diff, and fix PR 39128 names 38047 and the same outputDir.dir(\"sub\") failure in a task action.",
+  "proposed_comment": "into(Provider) now wraps the provider in map(), which refuses to be queried before the producing task has completed. If the destination derives from the running task's own output, e.g. into(outputDir.dir(\"sub\")), reading destinationDir inside the task action now throws where it used to resolve."
+ },
+ {
+  "url": "https://github.com/apache/shardingsphere/pull/38411",
+  "language": "java",
+  "verdict": "keep",
+  "reason": "The fix separates the CTE contexts into outer contexts in exactly the three binders changed by 38411, and its added DELETE test reuses a CTE column name in the outer WHERE, which supports the binding/ambiguity account. The fix PR itself only says the where binding was wrong.",
+  "proposed_comment": "The DELETE, UPDATE and INSERT binders now put WITH clause tables into the statement's own tableBinderContexts instead of the external contexts. CTEs are then treated like tables of the statement itself, so columns in WHERE or SET can be bound against CTE columns or become ambiguous."
+ },
+ {
+  "url": "https://github.com/dbeaver/dbeaver/pull/41592",
+  "language": "java",
+  "verdict": "correct",
+  "reason": "The header-click symptom in the proposed comment was fixed by a different PR (41758). The cited fix 41831 closes issue 41759: manual column reordering in Result Set Order/Filter settings is lost because the comparator re-sorts by ordinal position when no sort column is set. Rewrote the comment to that.",
+  "proposed_comment": "The comparator now orders by ordinal position before looking at the label, even when the user has sorted by a column. For elements implementing DBPObjectWithOrdinalPosition, clicking a column header no longer sorts by that column."
+ },
+ {
+  "url": "https://github.com/dbeaver/dbeaver/pull/41544",
+  "language": "java",
+  "verdict": "correct",
+  "reason": "setVisible(!isEmbedded()) at line 209 is from the original and fix PR 42786 names 41544. Tightened the condition to embedded drivers that enable network parameters.",
+  "proposed_comment": "activatePage now hides the network handlers toolbar for every embedded driver. Embedded drivers that do support network parameters, such as SQLite with a remote configuration, lose access to the SSH/proxy and network profile controls."
+ },
+ {
+  "url": "https://github.com/mongodb/mongoid/pull/6128",
+  "language": "ruby",
+  "verdict": "keep",
+  "reason": "Verified merge data, size, quote and line 68: the original adds the `$set` assignment over the hash from atomic_inserts, and the fix merges instead. Unchanged.",
+  "proposed_comment": "`operations['$set'] = touches` replaces any `$set` already returned by `atomic_inserts`. For an `embeds_one` child the insert itself is a `$set` of the child document, so with a touchable parent only the timestamps are written and the child is silently never persisted; merge the hashes instead."
+ },
+ {
+  "url": "https://github.com/AlchemyCMS/alchemy_cms/pull/3573",
+  "language": "ruby",
+  "verdict": "keep",
+  "reason": "Commit 13484e602 is one of the two commits of this PR and adds the or-chained `published` scope at lines 9-15; the fix body names that commit as the regression source, which the rules allow. Unchanged.",
+  "proposed_comment": "In the `published` scope, `.or` combines the whole preceding relation, so the SQL becomes `(public_on <= at AND public_until IS NULL) OR public_until > at`. Records with a nil or future `public_on` but a future `public_until` are returned as published; group the two `public_until` conditions together."
+ },
+ {
+  "url": "https://github.com/spree/spree/pull/13251",
+  "language": "ruby",
+  "verdict": "correct",
+  "reason": "DashboardController has no index action at the merge commit, and issue 13541 attributes ActionNotFound to this PR. Extended the quote so it names the original; High to Medium because the failure needs raise_on_missing_callback_actions, which is normally set only in development and test.",
+  "proposed_comment": "Moving `after_action :set_return_to, only: [:index]` into `Admin::BaseController` applies it to subclasses with no `index` action, such as `DashboardController`. With `raise_on_missing_callback_actions` enabled, every request to those controllers raises `AbstractController::ActionNotFound`."
+ },
+ {
+  "url": "https://github.com/activeadmin/activeadmin/pull/9030",
+  "language": "ruby",
+  "verdict": "correct",
+  "reason": "Quote, lines 81-85 and mechanism verified against both diffs. High to Medium: only nested resources with a custom `defaults collection_name:` or non-conventional association are affected.",
+  "proposed_comment": "This override replaces the association name for every `belongs_to` resource, not only aliased ones, ignoring a configured `defaults collection_name:`. A nested resource that scopes through a differently named `has_many` now calls a missing or wrong association on the parent."
+ },
+ {
+  "url": "https://github.com/thoughtbot/factory_bot/pull/1709",
+  "language": "ruby",
+  "verdict": "correct",
+  "reason": "Original diff and fix confirm the mechanism at lines 123-126. Quote extended to include the sentence naming #1709; High to Medium because it needs an association override combined with a trait or default setting the foreign key.",
+  "proposed_comment": "`aliased_attribute?` returns false whenever the override name is itself a declared attribute, which includes associations. Passing `user: some_user` to a factory whose trait sets `user_id` no longer suppresses the trait's `user_id`, so the foreign key can end up pointing at a different record than the passed association."
+ },
+ {
+  "url": "https://github.com/chef/chef/pull/15306",
+  "language": "ruby",
+  "verdict": "correct",
+  "reason": "Normal merged PR into the chef-18 maintenance branch with the defect in its own lines 138-145; the fix names it. Removed the unverified claim that the resource reports success.",
+  "proposed_comment": "When `download_url` is not a `.ps1` script (for example a `.nupkg`), this branch only downloads the file with `Invoke-WebRequest` and never extracts or installs it. The resource reports success while Chocolatey is not installed, breaking later `chocolatey_package` resources."
+ },
+ {
+  "url": "https://github.com/Homebrew/brew/pull/20940",
+  "language": "ruby",
+  "verdict": "correct",
+  "reason": "Verified lines 849-851 and 101 add an unguarded `last_commit` call, and the fix names #20940. High to Medium: only HEAD installs whose head is a non-VCS archive URL crash.",
+  "proposed_comment": "`latest_head_pkg_version` calls `downloader.last_commit` for any outdated HEAD install, but only VCS download strategies define it. A formula whose `head` is a plain archive URL uses `CurlDownloadStrategy`, so verbose `brew outdated` crashes with `NoMethodError`."
+ },
+ {
+  "url": "https://github.com/Homebrew/brew/pull/24278",
+  "language": "ruby",
+  "verdict": "correct",
+  "reason": "The added `LC_ALL=C` at line 57 and the fix quote match; spotting it needs knowing bsdtar honours the locale charset, which is reasonable for a reviewer. High to Medium: only archives with non-ASCII paths fail.",
+  "proposed_comment": "Forcing `LC_ALL=C` on the extracting `tar` also changes its character set to ASCII, not just the message language. `bsdtar` then fails to extract archives that contain non-ASCII path names; use a UTF-8 English locale."
+ },
+ {
+  "url": "https://github.com/Homebrew/brew/pull/23556",
+  "language": "ruby",
+  "verdict": "keep",
+  "reason": "Original adds the unguarded `Quarantine.detect` at lines 435-439; the author of the fix states they introduced it here. Severity and comment fit.",
+  "proposed_comment": "`Quarantine.detect` is called here without checking that quarantine is available, and it raises when there is no `xattr` binary. On Linux, upgrading an installed cask with an app artifact now aborts with `unexpected nil xattr`."
+ },
+ {
+  "url": "https://github.com/sorbet/sorbet/pull/10364",
+  "language": "ruby",
+  "verdict": "drop",
+  "reason": "Merge data and quote check out, but the authored defect is in the C++ generator (generate_call_validation.cc); the Ruby lines are in a file marked \"DO NOT EDIT ... autogenerated\", which reviewers commonly skip. Not a clean Ruby review case.",
+  "proposed_comment": "The new optional-args wrappers type-check required parameters even when the caller did not pass them. A call missing a required argument validates `args[i]` as nil and reports a `TypeError` instead of letting `bind_call` raise the `ArgumentError` for wrong arity."
+ }
+]

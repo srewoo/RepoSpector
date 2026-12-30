@@ -1,11 +1,12 @@
-import { fetchClient, hostFor, type ReviewTarget } from '@repospector/core';
+import { fetchClient, highCutoff, hostFor, inHighTier, type Corroboration, type ReviewTarget } from '@repospector/core';
 import { contextSection } from './context-ui.js';
 import { button, el, settingsButton } from './dom.js';
 import { findingCard } from './finding-card.js';
 import { markerNote, showMarkers } from './markers-bridge.js';
-import type { ReviewFinding, RunRecord } from './pipeline/engine.js';
+import type { ReviewFinding, RunRecord } from '@repospector/pipeline';
 import { feedbackRows, putRun, RUN_CHANNEL } from './pipeline/store.js';
-import { postFindings, PostError } from './review/post.js';
+import { rememberPick, selectedFor } from './selection.js';
+import { postFindings, PostError } from '@repospector/pipeline';
 import { tokenHelp } from './token-help.js';
 
 export interface ResultsContext {
@@ -21,6 +22,28 @@ export interface ResultsContext {
   /** Review every file again. */
   readonly full: () => void;
   readonly askFix: (findingId: string) => Promise<void>;
+}
+
+/**
+ * Findings shown before the fold. Measured on held-out pull requests: about 59% of the first three
+ * per review are real against about 42% of the whole list (PLAN.md 2026-11-25), so the list opens on
+ * the likeliest ones and keeps the rest one click away. Nothing is removed.
+ */
+export const TOP_SHOWN = 3;
+
+/** The model whose scores rank this run's findings; runs saved before it was recorded used the review model. */
+export const scoredBy = (run: Pick<RunRecord, 'verifiedBy' | 'model'>): string => run.verifiedBy ?? run.model;
+
+/**
+ * Where the fold goes: after the first TOP_SHOWN findings, or after the leading high-confidence ones
+ * when there are more of those (about 8 in 10 of that tier were real on the benchmark). No fold when
+ * it would hide a single finding.
+ */
+export function foldAt(findings: readonly { readonly confidence?: number | undefined; readonly status: string; readonly corroboration?: Corroboration | undefined }[], model?: string): number {
+  const lead = findings.findIndex((f) => !inHighTier(f, model));
+  const high = lead === -1 ? findings.length : lead;
+  const at = Math.max(TOP_SHOWN, high);
+  return findings.length > at + 1 ? at : findings.length;
 }
 
 const money = (usd: number): string => (usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
@@ -63,6 +86,7 @@ function summary(run: RunRecord, findings: readonly ReviewFinding[]): HTMLElemen
   const count = (s: ReviewFinding['status']) => findings.filter((f) => f.status === s).length;
   const pills: HTMLElement[] = [];
   const pill = (n: number, text: string, cls: string): void => void (n > 0 && pills.push(el('span', { className: `tag ${cls}`, textContent: `${n} ${text}` })));
+  pill(findings.filter((f) => inHighTier(f, scoredBy(run))).length, 'high confidence', 'tier-high');
   pill(count('verified'), 'verified', 'status-verified');
   pill(count('suspected'), 'suspected', 'status-suspected');
   pill(count('unchecked'), 'not checked', 'status-unchecked');
@@ -92,7 +116,10 @@ export async function results(ctx: ResultsContext): Promise<Node[]> {
 
   const postedIds = new Set((run.posted ?? []).flatMap((p) => p.findingIds));
   // CI problems already show on the host's diff, and earlier findings were posted before: not pre-selected.
-  const selected = new Set(findings.filter((f) => f.status === 'verified' && f.source !== 'ci' && !f.carried && !postedIds.has(f.id)).map((f) => f.id));
+  // Only the findings above the fold are pre-selected: the likeliest ones. The rest are picked by hand.
+  const fold = foldAt(findings, scoredBy(run));
+  const defaults = new Set(findings.slice(0, fold).filter((f) => f.status === 'verified' && f.source !== 'ci' && !f.carried).map((f) => f.id));
+  const selected = selectedFor(run.id, findings.map((f) => f.id), defaults, postedIds);
   const saved = new Map((await feedbackRows()).map((r) => [r.key, r]));
   const noun = ctx.target.kind === 'github' ? 'a draft review' : 'draft notes';
   const status = el('p', { role: 'status' });
@@ -102,12 +129,18 @@ export async function results(ctx: ResultsContext): Promise<Node[]> {
     postButton.disabled = selected.size === 0;
   };
   sync();
-  if (findings.length) out.push(el('ol', { className: 'findings', ariaLabel: 'Findings' }, ...findings.map((f) => findingCard(f, { run, target: ctx.target, askFix: ctx.askFix }, postedIds.has(f.id), selected, sync, saved.get(f.fingerprint)))));
+  const pick = (id: string) => (on: boolean): void => (rememberPick(run.id, id, on), sync());
+  const card = (f: ReviewFinding): HTMLLIElement => findingCard(f, { run, target: ctx.target, askFix: ctx.askFix }, postedIds.has(f.id), selected, pick(f.id), saved.get(f.fingerprint));
+  if (findings.length) out.push(el('ol', { className: 'findings', ariaLabel: fold < findings.length ? 'Most likely findings' : 'Findings' }, ...findings.slice(0, fold).map(card)));
+  if (fold < findings.length) {
+    const rest = el('ol', { className: 'findings', ariaLabel: 'Less likely findings', start: fold + 1 }, ...findings.slice(fold).map(card));
+    out.push(el('details', { className: 'more-findings' }, el('summary', { textContent: `Show ${plural(findings.length - fold, 'more finding')}, less likely to be real` }), rest));
+  }
 
   // Secondary information, folded: ordering, page markers, where code is used, other notes.
   const markers = el('p', { className: 'muted' });
   const about: Node[] = [];
-  if (findings.length > 1) about.push(el('p', { className: 'muted', textContent: 'Most likely real defects first; suspected ones at the end.' }));
+  if (findings.length > 1) about.push(el('p', { className: 'muted', textContent: `Most likely real defects first; suspected ones at the end.${fold < findings.length ? ` The first ${fold} are shown; open the list below them for the rest.` : ''} "High confidence" means the second pass scored it ${highCutoff(scoredBy(run))} or more out of 100 (the cutoff depends on the model), or it scored 70 or more and a linter, type checker or test reported a problem at the same place.` }));
   if (findings.length) about.push(markers, await contextSection({ run, target: ctx.target, apiBase: ctx.apiBase, hostToken: ctx.hostToken }), el('p', { className: 'muted', textContent: 'Your feedback stays on this device and lowers similar findings in later reviews. Export it from settings to share it with your team.' }));
   if (other.length) about.push(el('ul', { className: 'notes' }, ...other.map((n) => el('li', { className: 'muted', textContent: n }))));
   if (about.length) out.push(el('details', { className: 'about' }, el('summary', { textContent: 'About this review' }), ...about));
