@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RepoSpector",
-  "version": "0.1.0",
+  "version": "8.1",
   "description": "AI code review for GitHub and GitLab with your own API key. Verified findings, diff markers, and draft-only comments.",
   "icons": {
     "16": "icons/icon-16.png",
