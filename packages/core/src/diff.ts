@@ -30,12 +30,21 @@ interface MutableFile {
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = { '"': '"', '\\': '\\', t: '\t', n: '\n', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v' };
+
+/** Undo git's C-style quoting: simple escapes, and octal escapes, which are the UTF-8 bytes of a non-ASCII name. */
+function unquote(quoted: string): string {
+  return quoted.replace(/\\(?:([0-7]{3}(?:\\[0-7]{3})*)|(["\\tnrabfv]))/g, (_m, octal: string | undefined, simple: string | undefined) => {
+    if (simple !== undefined) return SIMPLE_ESCAPES[simple] ?? simple;
+    const bytes = (octal ?? '').split('\\').map((o) => parseInt(o, 8) & 0xff);
+    return new TextDecoder().decode(new Uint8Array(bytes));
+  });
+}
+
 /** Strip git's C-style quoting and the a/ or b/ prefix. Returns null for /dev/null. */
 function cleanPath(raw: string, stripPrefix = true): string | null {
   let p = raw.trim();
-  if (p.startsWith('"') && p.endsWith('"')) {
-    p = p.slice(1, -1).replace(/\\(["\\])/g, '$1').replace(/\\t/g, '\t').replace(/\\n/g, '\n');
-  }
+  if (p.startsWith('"') && p.endsWith('"')) p = unquote(p.slice(1, -1));
   if (p === '/dev/null') return null;
   return stripPrefix ? p.replace(/^[ab]\//, '') : p;
 }

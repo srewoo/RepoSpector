@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inert, oneLine } from '../untrusted.js';
 
 /**
  * The prompts measured on the eval sets (single review pass, then a diff-only verifier that labels,
@@ -68,7 +69,7 @@ export const DEFINITIONS_ADDENDUM = `<definitions> shows the code, at the PR hea
 export const MAX_DIFF_CHARS = 300_000;
 
 export function buildDefinitionsPrompt(title: string, diff: string, definitions: string): string {
-  return `${BASELINE_PROMPT}\n\n${DEFINITIONS_ADDENDUM}\n\nPR title: ${title}\n\n<definitions>\n${definitions}\n</definitions>\n\n<diff>\n${diff.slice(0, MAX_DIFF_CHARS)}\n</diff>`;
+  return `${BASELINE_PROMPT}\n\n${DEFINITIONS_ADDENDUM}\n\nPR title: ${oneLine(title)}\n\n<definitions>\n${inert(definitions)}\n</definitions>\n\n<diff>\n${inert(diff.slice(0, MAX_DIFF_CHARS))}\n</diff>`;
 }
 
 export const MERGE_LINE_WINDOW = 5;
@@ -76,11 +77,15 @@ export const MERGE_LINE_WINDOW = 5;
 /**
  * Union of two review passes. A later finding is a duplicate when it is in the same file within
  * MERGE_LINE_WINDOW lines of a finding already kept. Rule fixed before measuring on held-out data.
+ *
+ * `distinct` (optional, not part of the measured rule): a nearby finding is kept anyway when it says
+ * the two describe different defects. Position alone merged two different bugs in one loop
+ * (PLAN.md 2026-11-24), which matters more when a pass looks for another kind of defect on purpose.
  */
-export function mergePasses<T extends { readonly file: string; readonly line: number }>(first: readonly T[], second: readonly T[]): T[] {
+export function mergePasses<T extends { readonly file: string; readonly line: number }>(first: readonly T[], second: readonly T[], distinct?: (kept: T, later: T) => boolean): T[] {
   const kept = [...first];
   for (const f of second) {
-    if (!kept.some((k) => k.file === f.file && Math.abs(k.line - f.line) <= MERGE_LINE_WINDOW)) kept.push(f);
+    if (!kept.some((k) => k.file === f.file && Math.abs(k.line - f.line) <= MERGE_LINE_WINDOW && !distinct?.(k, f))) kept.push(f);
   }
   return kept;
 }
@@ -120,8 +125,8 @@ Reply with ONLY a JSON array. Each item: {"file": "<path>", "line": <line in the
 
 /** With a PR description (untrusted, first 4,000 characters) when one is given; byte-identical to before without it. */
 export function buildReviewPrompt(title: string, diff: string, instructions: string = BASELINE_PROMPT, description?: string): string {
-  const desc = description?.trim() ? `\n\n<description>\n${description.trim().slice(0, 4_000)}\n</description>` : '';
-  return `${instructions}\n\nPR title: ${title}${desc}\n\n<diff>\n${diff.slice(0, MAX_DIFF_CHARS)}\n</diff>`;
+  const desc = description?.trim() ? `\n\n<description>\n${inert(description.trim().slice(0, 4_000))}\n</description>` : '';
+  return `${instructions}\n\nPR title: ${oneLine(title)}${desc}\n\n<diff>\n${inert(diff.slice(0, MAX_DIFF_CHARS))}\n</diff>`;
 }
 
 const VerdictsSchema = z.array(
@@ -151,9 +156,9 @@ export interface VerifyPromptOptions {
 }
 
 export function buildVerifyPrompt(title: string, diff: string, findings: readonly BaselineFinding[], opts: VerifyPromptOptions = {}): string {
-  const list = findings.map((f, i) => `${i}. ${f.file}:${f.line} — ${f.claim}`).join('\n');
-  const defs = opts.context ? `\n\n<definitions>\n${opts.context}\n</definitions>` : '';
-  return `${opts.prompt ?? VERIFY_PROMPT}\n\nPR title: ${title}\n\n<findings>\n${list}\n</findings>${defs}\n\n<diff>\n${diff.slice(0, MAX_DIFF_CHARS)}\n</diff>`;
+  const list = inert(findings.map((f, i) => `${i}. ${f.file}:${f.line} — ${f.claim}`).join('\n'));
+  const defs = opts.context ? `\n\n<definitions>\n${inert(opts.context)}\n</definitions>` : '';
+  return `${opts.prompt ?? VERIFY_PROMPT}\n\nPR title: ${oneLine(title)}\n\n<findings>\n${list}\n</findings>${defs}\n\n<diff>\n${inert(diff.slice(0, MAX_DIFF_CHARS))}\n</diff>`;
 }
 
 /** Verdicts from a verifier reply, or null if unreadable. */

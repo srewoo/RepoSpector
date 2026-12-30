@@ -59,7 +59,7 @@ async function finish(call: Awaited<ReturnType<typeof connect>>['call'], runId: 
 describe('review extras over MCP', () => {
   it('finds the repo checks and ticket refs, adds issues, summary and check results, and posts them', async () => {
     const { call } = await connect();
-    const plan = await call('plan_review', {});
+    const plan = await call('plan_review', { flow: 'agents' });
     const runId = plan.data.runId as string;
     expect(plan.data.ticketRefs).toEqual(expect.arrayContaining(['PAY-12', '#7']));
     expect((plan.data.localChecks as { command: string }[]).map((c) => c.command)).toEqual(['npm run lint', 'npm test']);
@@ -83,23 +83,27 @@ describe('review extras over MCP', () => {
     expect((fin.data.findings as Data[])[0]).toMatchObject({ basis: finding.basis, fix: finding.fix });
     expect((fin.data.coverage as { notCovered: string[] }).notCovered.join(' ')).not.toMatch(/requirements|checks/);
 
-    const post = await call('post_review', { runId, url: 'https://github.com/acme/web/pull/1', findingIds: ['f1', 'c1'] });
+    const target = { runId, url: 'https://github.com/acme/web/pull/1', findingIds: ['f1', 'c1'], via: 'agent' };
+    await call('post_review', target);
+    const post = await call('post_review', { ...target, dryRun: false });
     expect(post.isError).toBe(false);
     const handoff = post.data.handoff as { body: string; comments: { body: string; line: number }[] };
     expect(handoff.body).toMatch(/^### What this change does/);
     expect(handoff.body).toContain('CI: 1 failing (eslint)');
     expect(handoff.comments.map((c) => c.body).join('\n')).toContain('```suggestion\n  for (let i = 0; i < items.length; i++) {\n```');
     expect(handoff.comments.map((c) => c.body).join('\n')).toContain('eslint: Off by one');
+    const tool = handoff.comments.find((c) => c.body.includes('eslint: Off by one'));
+    expect(tool?.body.split('\n')[0]).toBe('**RepoSpector** · tool output · error · unchecked');
   });
 
   it('re-reviews only files changed since the last review and carries the rest', async () => {
     const { root, call } = await connect();
-    const first = await call('plan_review', {});
+    const first = await call('plan_review', { flow: 'agents' });
     await finish(call, first.data.runId as string, first.data.specialists as string[]);
 
     write(root, 'src/new.js', 'export const x = 1;\nexport const y = 3;\n');
     git(root, 'commit', '-qam', 'tweak');
-    const again = await call('plan_review', { since: 'last' });
+    const again = await call('plan_review', { flow: 'agents', since: 'last' });
     expect(again.isError).toBe(false);
     expect((again.data.files as { path: string }[]).map((f) => f.path)).toEqual(['src/new.js']);
     expect(again.data.previousReview).toMatchObject({ findings: 1 });
@@ -110,7 +114,7 @@ describe('review extras over MCP', () => {
 
   it('refuses since "last" with no earlier review', async () => {
     const { call } = await connect();
-    expect((await call('plan_review', { since: 'last' })).text).toMatch(/no earlier review/);
+    expect((await call('plan_review', { flow: 'agents', since: 'last' })).text).toMatch(/no earlier review/);
   });
 });
 

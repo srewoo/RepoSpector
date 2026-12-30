@@ -1,7 +1,48 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { FileSymbols } from './parser.js';
+
+/** How long a write waits for another server on the same repository before failing. */
+const BUSY_TIMEOUT_MS = 10_000;
+/** SQLite result codes SQLITE_CORRUPT and SQLITE_NOTADB (the low byte of the extended code). */
+const CORRUPT_CODES = new Set([11, 26]);
+
+const isCorrupt = (e: unknown): boolean => CORRUPT_CODES.has(((e as { errcode?: number }).errcode ?? 0) & 0xff);
+
+/** Opens the database, creates the tables and checks it is sound; throws (closed) when it is not. */
+function openDatabase(path: string): DatabaseSync {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    const check = db.prepare('PRAGMA quick_check').get() as { quick_check: string } | undefined;
+    if (check?.quick_check !== 'ok') throw Object.assign(new Error(`integrity check failed: ${check?.quick_check}`), { errcode: 11 });
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS symbols (blob TEXT PRIMARY KEY, json TEXT NOT NULL, seen INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS symbols_seen ON symbols(seen);
+      CREATE TABLE IF NOT EXISTS commits (sha TEXT PRIMARY KEY, files INTEGER NOT NULL, built_at INTEGER NOT NULL);
+    `);
+    return db;
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+}
+
+/** A corrupt file holds only derived data: it is moved aside and a new one is built. */
+function openOrRebuild(path: string): DatabaseSync {
+  try {
+    return openDatabase(path);
+  } catch (e) {
+    if (path === ':memory:' || !isCorrupt(e)) throw e;
+    console.error('[repospector] the code graph is corrupt; rebuilding it:', (e as Error).message);
+    renameSync(path, `${path}.corrupt`);
+    for (const suffix of ['-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true });
+    return openDatabase(path);
+  }
+}
 
 /**
  * Parsed symbols per file content (git blob id), so an unchanged file is parsed once across all
@@ -13,14 +54,7 @@ export class GraphStore {
   /** Opens or creates the store. A different schemaVersion (parser or queries changed) clears it. */
   static open(path: string, schemaVersion: string): GraphStore {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const db = new DatabaseSync(path);
-    db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS symbols (blob TEXT PRIMARY KEY, json TEXT NOT NULL, seen INTEGER NOT NULL);
-      CREATE INDEX IF NOT EXISTS symbols_seen ON symbols(seen);
-      CREATE TABLE IF NOT EXISTS commits (sha TEXT PRIMARY KEY, files INTEGER NOT NULL, built_at INTEGER NOT NULL);
-    `);
+    const db = openOrRebuild(path);
     const row = db.prepare('SELECT value FROM meta WHERE key = ?').get('schema') as { value: string } | undefined;
     if (row?.value !== schemaVersion) {
       db.exec('DELETE FROM symbols; DELETE FROM commits;');

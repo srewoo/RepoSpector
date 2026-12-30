@@ -1,13 +1,18 @@
 import { el } from './dom.js';
-import type { Step } from './pipeline/engine.js';
+import type { Step } from '@repospector/pipeline';
 
-const STEPS: readonly { readonly step: Step; readonly label: string }[] = [
+const ALL_STEPS: readonly { readonly step: Step; readonly label: string }[] = [
   { step: 'fetch', label: 'Read the pull request' },
   { step: 'context', label: 'Read the repository for the code this change calls' },
   { step: 'review', label: 'Review the changes' },
   { step: 'verify', label: 'Check each finding with a second pass' },
   { step: 'filter', label: 'Apply your team\'s feedback' },
 ];
+
+/** The steps a review shows: reading the repository only when that pass is turned on (settings → Advanced). */
+export function stepsFor(withContext: boolean): readonly { readonly step: Step; readonly label: string }[] {
+  return withContext ? ALL_STEPS : ALL_STEPS.filter((s) => s.step !== 'context');
+}
 
 /** "45 s", "2 min 05 s". */
 export function elapsedText(ms: number): string {
@@ -25,9 +30,12 @@ export interface ProgressView {
  * Stepped progress for a running review. Model calls report no partial progress, so the bar shows
  * finished steps (filled) and the current one (moving stripe), never a made-up percentage.
  */
-export function progressView(current: Step, model: string, startedAt: number, now: () => number = Date.now): ProgressView {
-  const index = Math.max(0, STEPS.findIndex((s) => s.step === current));
-  const label = (i: number): string => (STEPS[i]?.step === 'review' ? `${STEPS[i]?.label} with ${model}, with and without that code` : (STEPS[i]?.label ?? ''));
+export function progressView(current: Step, model: string, startedAt: number, withContext: boolean, now: () => number = Date.now): ProgressView {
+  const STEPS = stepsFor(withContext);
+  // Without the repository pass, its (instant) step shows as the review step.
+  const shown = !withContext && current === 'context' ? 'review' : current;
+  const index = Math.max(0, STEPS.findIndex((s) => s.step === shown));
+  const label = (i: number): string => (STEPS[i]?.step === 'review' ? `${STEPS[i]?.label} with ${model}${withContext ? ', with and without that code' : ''}` : (STEPS[i]?.label ?? ''));
   const bar = el('div', { className: 'progress' });
   bar.setAttribute('role', 'progressbar');
   bar.setAttribute('aria-valuemin', '0');

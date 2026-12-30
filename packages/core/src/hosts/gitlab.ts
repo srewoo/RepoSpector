@@ -1,6 +1,6 @@
 import { MARKER_RE, postableHunks, type PostableHunks, type PostPlan } from '../post.js';
 import { pages } from './json.js';
-import { HostError, type ApiClient, type PostResult, type ReviewHost, type TargetInfo } from './types.js';
+import { HostError, type ApiClient, type PostHostOptions, type PostResult, type ReviewHost, type TargetInfo } from './types.js';
 
 type GitLabTarget = { readonly host: string; readonly project: string; readonly iid: number };
 interface DiffRefs {
@@ -56,13 +56,24 @@ export class GitLabHost implements ReviewHost {
     const add = (text: string | undefined) => {
       for (const m of (text ?? '').matchAll(MARKER_RE)) if (m[1]) found.add(m[1]);
     };
-    for (const d of pages<{ note?: string }>(await this.api.get(`${this.mr}/draft_notes`))) add(d.note);
+    for (const d of await this.drafts()) add(d.note);
     for (const n of pages<{ body?: string }>(await this.api.get(`${this.mr}/notes?per_page=100`, { paginate: true }))) add(n.body);
     return found;
   }
 
-  async post(plan: PostPlan, info: TargetInfo): Promise<PostResult> {
+  /** Every draft note of this token on the merge request (all pages: a second page of drafts was once posted twice). */
+  private async drafts(): Promise<{ note?: string }[]> {
+    return pages<{ note?: string }>(await this.api.get(`${this.mr}/draft_notes?per_page=100`, { paginate: true }));
+  }
+
+  async post(plan: PostPlan, info: TargetInfo, opts: PostHostOptions = {}): Promise<PostResult> {
     if (!this.refs) throw new HostError('call info() before post()');
+    // GitLab can only publish all of a user's drafts on a merge request at once. Drafts that are not
+    // RepoSpector's are the token owner's unfinished comments: never publish those for them.
+    if (opts.publish) {
+      const foreign = (await this.drafts()).filter((d) => !(d.note ?? '').includes('<!-- repospector:')).length;
+      if (foreign > 0) throw new HostError(`this token has ${foreign} unpublished draft comment${foreign === 1 ? '' : 's'} of its own on the merge request, and publishing would publish ${foreign === 1 ? 'it' : 'them'} too. Publish or delete ${foreign === 1 ? 'it' : 'them'}, or use a token that is only used for reviews.`);
+    }
     const failed: PostResult['failed'] = [];
     let posted = 0;
     for (const c of plan.inline) {
@@ -75,6 +86,8 @@ export class GitLabHost implements ReviewHost {
       }
     }
     await this.api.post(`${this.mr}/draft_notes`, { note: plan.summary });
+    // Publishes this token's pending draft notes on the merge request; no approval, no review state.
+    if (opts.publish) await this.api.post(`${this.mr}/draft_notes/bulk_publish`, {});
     return { posted, url: `https://${this.t.host}/${this.t.project}/-/merge_requests/${this.t.iid}`, failed };
   }
 }

@@ -10,9 +10,10 @@ declare namespace chrome {
     interface MessageSender {
       id?: string;
       url?: string;
+      /** Set when the sender is a tab: a content script, or an extension page open in one. */
+      tab?: tabs.Tab;
     }
     function sendMessage<T = unknown>(message: unknown): Promise<T>;
-    function sendNativeMessage<T = unknown>(application: string, message: unknown): Promise<T>;
     const onInstalled: { addListener(cb: (details: { reason: 'install' | 'update' | 'chrome_update' | 'shared_module_update' }) => void): void };
     const onMessage: { addListener(cb: (message: unknown, sender: MessageSender, reply: (response: unknown) => void) => boolean | undefined): void };
   }
@@ -26,7 +27,10 @@ declare namespace chrome {
       set(items: Record<string, unknown>): Promise<void>;
       remove(keys: string | string[]): Promise<void>;
     }
-    const local: StorageArea;
+    const local: StorageArea & {
+      /** TRUSTED_CONTEXTS hides the area from content scripts. */
+      setAccessLevel(o: { accessLevel: 'TRUSTED_CONTEXTS' }): Promise<void>;
+    };
     const session: StorageArea;
     type ChangeListener = (changes: Record<string, { newValue?: unknown; oldValue?: unknown }>, area: string) => void;
     const onChanged: { addListener(cb: ChangeListener): void; removeListener(cb: ChangeListener): void };

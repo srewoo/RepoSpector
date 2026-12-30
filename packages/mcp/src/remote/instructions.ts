@@ -25,7 +25,7 @@ export function fetchSteps(target: ReviewTarget): string[] {
 export function fileSteps(target: ReviewTarget, headSha: string): string[] {
   const tool = target.kind === 'github' ? 'get_file_contents' : 'get_repository_file';
   return [
-    `Fetch each path in needFiles at ref ${headSha} (the head commit, not a branch name) with your MCP tool (e.g. ${tool}). Call provide_files with { path, content exactly as returned, encoding: "base64" if it is base64, blobSha: the blob id the tool reports (GitHub "sha", GitLab "blob_id") }. Send several files per call.`,
+    `Fetch each path in needFiles at ref ${headSha} (the head commit, not a branch name) with your MCP tool (e.g. ${tool}). Call provide_files with { path, content exactly as returned, encoding: "base64" if it is base64, blobSha: the blob id the tool reports (GitHub "sha", GitLab "blob_id") }. Send several files per call. A file too large to pass through a tool call (roughly over 100 KB) is not sent: list it in plan_review's diffOnly instead, and it is reviewed from its diff hunks only.`,
     'Repository context: for the names in definitionNames, find where each is defined in this repository (your MCP code search, or the files the diff imports from), fetch those files at the head commit too, and provide them the same way. Skip names that come from libraries. Up to 30 files.',
     'Optional: provide CLAUDE.md, AGENTS.md, REVIEW.md or .RepoSpector/rules.md at the head commit if they exist (team rules).',
     'Then call plan_review with this reviewId.',

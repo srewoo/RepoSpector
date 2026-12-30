@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inert, oneLine } from '../untrusted.js';
 import { MAX_DIFF_CHARS } from './measured.js';
 
 /**
@@ -31,18 +32,18 @@ ${JSON_FINDINGS}`;
 export const MAX_RULES_CHARS = 20_000;
 export const MAX_ISSUES_CHARS = 20_000;
 
-const body = (title: string, diff: string): string => `PR title: ${title}\n\n<diff>\n${diff.slice(0, MAX_DIFF_CHARS)}\n</diff>`;
+const body = (title: string, diff: string): string => `PR title: ${oneLine(title)}\n\n<diff>\n${inert(diff.slice(0, MAX_DIFF_CHARS))}\n</diff>`;
 
 export function buildSummaryPrompt(title: string, diff: string): string {
   return `${SUMMARY_PROMPT}\n\n${body(title, diff)}`;
 }
 
 export function buildRulesPrompt(title: string, diff: string, rules: string): string {
-  return `${RULES_PROMPT}\n\n<rules>\n${rules.slice(0, MAX_RULES_CHARS)}\n</rules>\n\n${body(title, diff)}`;
+  return `${RULES_PROMPT}\n\n<rules>\n${inert(rules.slice(0, MAX_RULES_CHARS))}\n</rules>\n\n${body(title, diff)}`;
 }
 
 export function buildRequirementsPrompt(title: string, diff: string, issues: string): string {
-  return `${REQUIREMENTS_PROMPT}\n\n<issues>\n${issues.slice(0, MAX_ISSUES_CHARS)}\n</issues>\n\n${body(title, diff)}`;
+  return `${REQUIREMENTS_PROMPT}\n\n<issues>\n${inert(issues.slice(0, MAX_ISSUES_CHARS))}\n</issues>\n\n${body(title, diff)}`;
 }
 
 const short = (max: number) => z.string().trim().min(1).transform((s) => s.slice(0, max));
@@ -112,7 +113,8 @@ export function buildFixPrompt(title: string, req: FixRequest): string {
   const lines = req.content.split('\n');
   const { from, to } = fixWindow(req);
   const numbered = lines.slice(from - 1, to).map((l, i) => `${from + i}: ${l}`).join('\n');
-  return `${FIX_PROMPT}\n\nPR title: ${title}\n\n<finding>\n${req.file}:${req.line} — ${req.claim}\n</finding>\n\n<file path="${req.file}" lines="${from}-${to}">\n${numbered}\n</file>`;
+  const path = oneLine(req.file).replace(/"/g, "'");
+  return `${FIX_PROMPT}\n\nPR title: ${oneLine(title)}\n\n<finding>\n${path}:${req.line} — ${inert(req.claim)}\n</finding>\n\n<file path="${path}" lines="${from}-${to}">\n${inert(numbered)}\n</file>`;
 }
 
 export interface SuggestedFix {

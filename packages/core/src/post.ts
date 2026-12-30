@@ -59,6 +59,8 @@ export interface PostOptions {
   readonly walkthrough?: string | undefined;
   /** Extra summary lines (e.g. CI results), already plain text. */
   readonly extra?: readonly string[] | undefined;
+  /** The review is published at once (automated runs), so nobody reads it as a draft first. Default false. */
+  readonly published?: boolean | undefined;
 }
 
 export const DEFAULT_MAX_INLINE = 15;
@@ -87,11 +89,20 @@ export function markerFor(fingerprint: string): string {
 
 export const MARKER_RE = /<!-- repospector:([\w-]+) -->/g;
 
-/** Model-written text: no notifications, no hidden or fake markers, no secrets, bounded length. */
-function clean(text: string, max = MAX_TEXT): string {
+/**
+ * Model-written text, which a pull request can steer: no notifications, no hidden or fake markers,
+ * no secrets, bounded length, and nothing the host would act on or load. A line starting with `/`
+ * is a GitLab quick action (`/approve`, `/merge`) run as the posting user; a `suggestion` fence is a
+ * one-click change that skipped the suggested-fix checks; an image is fetched from a URL the text chose.
+ */
+export function clean(text: string, max = MAX_TEXT): string {
   return redactSecrets(text)
     .replace(/<!--|-->/g, (m) => m.split('').join('​'))
-    .replace(/(^|[^\w`])@(?=[\w-])/g, '$1@​')
+    .replace(/(^|[^\w])@(?=[\w-])/g, '$1@​')
+    .replace(/^([ \t>]*)\/(?=[A-Za-z])/gm, '$1​/')
+    .replace(/(`{3,}|~{3,})[ \t]*suggestion/gi, '$1text')
+    .replace(/!\[/g, '!​[')
+    .replace(/<(?=\/?(?:img|picture|source|video|audio|iframe|object|embed|a)\b)/gi, '<​')
     .slice(0, max);
 }
 
@@ -110,7 +121,8 @@ export function postableHunks(diffText: string): PostableHunks {
 const inHunks = (hunks: PostableHunks, path: string, line: number): boolean => (hunks.get(path) ?? []).some(([a, b]) => line >= a && line <= b);
 
 function label(f: PostableFinding): string {
-  const status = f.status === 'verified' ? 'verified' : `suspected${f.suspectedBecause ? ` (${clean(f.suspectedBecause)})` : ''}`;
+  // Three states, each named as it is: a finding the verifier never judged is not "suspected".
+  const status = f.status === 'verified' ? 'verified' : f.status === 'unchecked' ? 'unchecked' : `suspected${f.suspectedBecause ? ` (${clean(f.suspectedBecause)})` : ''}`;
   return ['**RepoSpector**', ...f.tags.map((t) => clean(t)), status].join(' · ');
 }
 
@@ -145,6 +157,17 @@ function anchor(f: PostableFinding, hunks: PostableHunks): { path: string; line:
   return undefined;
 }
 
+/** Marks the review body as RepoSpector's, so a later run can tell its own leftover drafts from the user's. */
+export const SUMMARY_MARKER = '<!-- repospector:summary -->';
+
+/** What was done to the findings in this review, said exactly: only verified ones were confirmed by the checker. */
+function footer(posted: readonly PostableFinding[], published: boolean): string {
+  const verified = posted.filter((f) => f.status === 'verified').length;
+  const checked = posted.length === 0 ? '' : verified === posted.length ? ' Each finding was confirmed by a second checking pass.' : ` ${verified} of ${posted.length} findings were confirmed by a second checking pass; the others are labelled suspected or unchecked.`;
+  const next = published ? 'Posted automatically; a person has not reviewed these comments.' : 'Review before publishing.';
+  return `<sub>Drafted by RepoSpector.${checked} ${next}</sub> ${SUMMARY_MARKER}`;
+}
+
 export function buildPostPlan(findings: readonly PostableFinding[], hunks: PostableHunks, existing: ReadonlySet<string>, opts: PostOptions = {}): PostPlan {
   const inline: PlannedComment[] = [];
   const inSummary: PostPlan['inSummary'] = [];
@@ -152,12 +175,16 @@ export function buildPostPlan(findings: readonly PostableFinding[], hunks: Posta
   const summaryLines: string[] = [];
   const overCap: string[] = [];
   const maxInline = opts.maxInline ?? DEFAULT_MAX_INLINE;
-  const listed = (f: PostableFinding): string => `- \`${f.file}:${f.startLine}\` · ${[...f.tags.map((t) => clean(t)), clean(f.claim)].join(' · ')} ${markerFor(f.fingerprint)}`;
+  // One list item per finding: a line break or backtick in model text must not end the item or its code span.
+  const flat = (s: string): string => clean(s).replace(/\s*[\r\n]+\s*/g, ' ');
+  const listed = (f: PostableFinding): string => `- \`${f.file.replace(/[`\r\n]/g, ' ')}:${f.startLine}\` · ${[...f.tags.map(flat), flat(f.claim)].join(' · ')} ${markerFor(f.fingerprint)}`;
+  const fresh: PostableFinding[] = [];
   for (const f of findings) {
     if (existing.has(f.fingerprint)) {
       alreadyPosted.push(f.id);
       continue;
     }
+    fresh.push(f);
     const fix = opts.flavor ? postableFix(f, hunks) : undefined;
     const at = fix ? { path: f.file, line: fix.endLine, ...(fix.startLine < fix.endLine ? { startLine: fix.startLine } : {}) } : anchor(f, hunks);
     if (at && inline.length < maxInline) inline.push({ findingId: f.id, ...at, body: commentBody({ ...f, fix }, fix ? opts.flavor : undefined) });
@@ -177,7 +204,7 @@ export function buildPostPlan(findings: readonly PostableFinding[], hunks: Posta
     ...(summaryLines.length ? ['', 'Outside the changed lines:', ...summaryLines] : []),
     ...(overCap.length ? ['', `More findings (inline comments are capped at ${maxInline}, most likely first):`, ...overCap] : []),
     '',
-    '<sub>Drafted by RepoSpector and verified by a second agent. Review before publishing.</sub>',
+    footer(fresh, opts.published ?? false),
   ].join('\n');
   return { inline, inSummary, alreadyPosted, summary };
 }

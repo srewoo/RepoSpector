@@ -44,22 +44,25 @@ export class ReviewHistory {
     return createHash('sha256').update(target).digest('hex').slice(0, 24);
   }
 
-  private readAll(): z.infer<typeof File> {
+  /** The stored entries; `unreadable` when the file exists but cannot be understood. */
+  private readAll(): { entries: z.infer<typeof File>; unreadable: boolean } {
+    if (!existsSync(this.path)) return { entries: {}, unreadable: false };
     try {
-      if (!existsSync(this.path)) return {};
       const parsed = File.safeParse(JSON.parse(readFileSync(this.path, 'utf8')));
-      return parsed.success ? parsed.data : {};
+      return parsed.success ? { entries: parsed.data, unreadable: false } : { entries: {}, unreadable: true };
     } catch {
-      return {};
+      return { entries: {}, unreadable: true };
     }
   }
 
   get(target: string): RememberedReview | undefined {
-    return this.readAll()[ReviewHistory.key(target)];
+    return this.readAll().entries[ReviewHistory.key(target)];
   }
 
   remember(target: string, review: RememberedReview): void {
-    const all = this.readAll();
+    const { entries: all, unreadable } = this.readAll();
+    // Kept for the user to recover from, not overwritten.
+    if (unreadable) renameSync(this.path, `${this.path}.unreadable-${Date.now()}`);
     delete all[ReviewHistory.key(target)];
     all[ReviewHistory.key(target)] = { ...review, findings: review.findings.slice(0, MAX_FINDINGS) };
     const keys = Object.keys(all);

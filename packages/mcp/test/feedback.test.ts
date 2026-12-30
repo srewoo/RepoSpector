@@ -41,7 +41,7 @@ type Call = Awaited<ReturnType<typeof connect>>;
 
 /** plan → one logic finding → verify (keep) → finalize. */
 async function review(call: Call) {
-  const plan = await call('plan_review', {});
+  const plan = await call('plan_review', { flow: 'agents' });
   const runId = plan.data.runId as string;
   await call('submit_findings', { runId, specialist: 'logic', findings: [offByOne] });
   const batch = await call('verify_batch', { runId });
@@ -89,7 +89,7 @@ describe('feedback', () => {
   it('refuses feedback before finalize and for unknown findings; export with nothing recorded writes no file', async () => {
     const { root } = makeRepo();
     const call = await connect(root, mkdtempSync(join(tmpdir(), 'rs-fb-')));
-    const plan = await call('plan_review', {});
+    const plan = await call('plan_review', { flow: 'agents' });
     expect((await call('record_feedback', { runId: plan.data.runId, findingId: 'x', reaction: 'rejected' })).text).toMatch(/finalize/);
     const done = await review(call);
     expect((await call('record_feedback', { runId: done.runId, findingId: 'nope', reaction: 'accepted' })).text).toMatch(/unknown finding/);

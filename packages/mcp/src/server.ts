@@ -2,11 +2,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { FeedbackLog } from './feedback.js';
 import { GitError, GitRepo } from './git.js';
 import { defaultCacheDir, GraphService } from './graph/service.js';
+import { Sessions } from './pipeline/sessions.js';
 import type { Intake } from './remote/intake.js';
 import { registerRemoteTools } from './remote/tools.js';
 import { ReviewHistory } from './history.js';
 import { RunStore } from './store.js';
 import { registerExtraTools } from './tools/extras.js';
+import { registerPipelineTools } from './tools/pipeline.js';
 import { registerReviewTools } from './tools/review.js';
 import { registerTeamTools } from './tools/team.js';
 import { ToolError, type ServerOptions, type ToolContext } from './tools/util.js';
@@ -33,9 +35,12 @@ export async function createServer(opts: ServerOptions): Promise<McpServer> {
   const store = new RunStore();
   const server = new McpServer({ name: 'repospector', version: VERSION });
   const requireRepo = (): GitRepo => {
-    if (!repo) throw new ToolError(`${opts.root} is not a git repository, so local reviews are off. To review a pull/merge request, call start_pr_review with its URL.`);
+    if (!repo) throw new ToolError(`the server's directory is not a git repository, so local reviews are off. To review a pull/merge request, call start_pr_review with its URL.`);
     return repo;
   };
+  // Reactions are kept per repository: the local clone, or the remote project of a pull/merge request.
+  const feedbackFor: ToolContext['feedbackFor'] = (plan) => FeedbackLog.forRepo(plan.remote ? remoteKey(plan.remote.url) : requireRepo().root, cacheDir);
+  const sessions = new Sessions({ server, cacheDir, store, repo, modelTransport: opts.modelTransport, feedbackFor });
   const ctx: ToolContext = {
     server,
     opts,
@@ -46,17 +51,19 @@ export async function createServer(opts: ServerOptions): Promise<McpServer> {
     history: new ReviewHistory(cacheDir),
     requireRepo,
     getRun: (runId) => {
-      const entry = store.get(runId);
-      if (!entry) throw new ToolError(`unknown run ${runId}; runs live only as long as this server process`);
+      const entry = store.get(runId) ?? sessions.restore(runId);
+      if (!entry) throw new ToolError(`unknown run ${runId}; plan the review again with plan_review`);
       return entry;
     },
-    // Reactions are kept per repository: the local clone, or the remote project of a pull/merge request.
-    feedbackFor: (plan) => FeedbackLog.forRepo(plan.remote ? remoteKey(plan.remote.url) : requireRepo().root, cacheDir),
+    feedbackFor,
+    newSession: (runId, entry) => sessions.create(runId, entry),
+    persist: (entry) => sessions.persist(entry),
   };
   registerReviewTools(ctx);
   registerTeamTools(ctx);
   registerRemoteTools(ctx);
   registerExtraTools(ctx);
+  registerPipelineTools(ctx);
   return server;
 }
 

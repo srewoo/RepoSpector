@@ -1,7 +1,8 @@
 import type { Category } from './finding.js';
 import type { RiskTier } from './risk.js';
 
-export type Depth = 'quick' | 'standard' | 'deep';
+/** single: one general reviewer on the extension's measured instructions, then the verifier. */
+export type Depth = 'quick' | 'standard' | 'deep' | 'single';
 
 export interface PlanInput {
   readonly tier: RiskTier;
@@ -17,8 +18,12 @@ const ORDER: readonly Category[] = ['logic', 'security', 'concurrency', 'tests',
 /** Which specialists run. Depth goes where the risk is; trivial changes get one combined pass. */
 export function selectSpecialists(input: PlanInput): Category[] {
   if (input.tier === 'skip') return [];
+  // The single reviewer submits under the logic slot; its findings carry their own category.
+  if (input.depth === 'single') return ['logic'];
   if (input.depth === 'quick' || (input.tier === 'trivial' && input.depth !== 'deep')) return input.hasIssue && input.depth !== 'quick' ? ['logic', 'requirements'] : ['logic'];
 
+  // A single general reviewer at standard depth was measured 2026-11-30 (PLAN.md): +11 precision, half
+  // the cost, but −11 recall and −5 F2 on the 15-PR set; the user kept the specialists (recall first).
   const chosen = new Set<Category>(['logic', 'security', 'tests']);
   if (input.tier === 'high' || input.depth === 'deep') chosen.add('concurrency');
   if (input.depth === 'deep') chosen.add('duplication');

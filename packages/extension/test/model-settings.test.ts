@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { providerOrigins, resolveModel, ModelSettingsSchema } from '../src/model-settings.js';
+import { providerOrigins, modelIdProblem, resolveModel, ModelSettingsSchema } from '../src/model-settings.js';
 
 describe('model settings', () => {
   it('resolves a preset to its model and dated prices', () => {
@@ -32,5 +32,13 @@ describe('model settings', () => {
     expect(ModelSettingsSchema.safeParse({ provider: 'anthropic', preset: 'best', customModel: 'x y' }).success).toBe(false);
     expect(ModelSettingsSchema.safeParse({ provider: 'anthropic', preset: 'best', extra: 1 }).success).toBe(false);
     expect(ModelSettingsSchema.safeParse({ provider: 'ollama', preset: 'low', ollamaModel: 'llama3.3:70b-instruct-q4_K_M' }).success).toBe(true);
+  });
+});
+
+describe('Gemini model ids', () => {
+  it('refuses an id the Gemini client would refuse, with a sentence, instead of failing inside the worker', () => {
+    expect(() => resolveModel({ provider: 'gemini', preset: 'balanced', customModel: 'Gemini_X' })).toThrow(/Gemini model ids/);
+    expect(modelIdProblem('openai', 'Gemini_X')).toBeNull();
+    expect(modelIdProblem('gemini', 'gemini-3.5-flash')).toBeNull();
   });
 });

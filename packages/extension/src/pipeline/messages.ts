@@ -15,6 +15,15 @@ export const StartMessageSchema = z.strictObject({
   apiKey: z.optional(z.string()),
   ollamaUrl: z.optional(z.string().check(z.regex(/^http:\/\/localhost:\d{1,5}$/))),
   prices: z.nullable(z.strictObject({ model: z.string(), inPerM: z.number(), outPerM: z.number() })),
+  /** A second model for the verifier (settings → Second check); the key is in memory only, like apiKey. */
+  verifier: z.optional(
+    z.strictObject({
+      provider: z.enum(['anthropic', 'openai', 'gemini']),
+      model: z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/)),
+      apiKey: z.string().check(z.minLength(1)),
+      prices: z.nullable(z.strictObject({ model: z.string(), inPerM: z.number(), outPerM: z.number() })),
+    }),
+  ),
   /** The user turned on meaning-based feedback matching and downloaded the model. */
   semanticFeedback: z.optional(z.boolean()),
   /** Read the repository at the PR head for a second, context-aware pass (default on). */

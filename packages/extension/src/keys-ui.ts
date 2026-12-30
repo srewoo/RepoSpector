@@ -1,4 +1,4 @@
-import { el } from './dom.js';
+import { confirmButton, el } from './dom.js';
 import { Vault, VaultError, type VaultStatus } from './vault.js';
 
 /** One vault for the settings page; keys and tokens are saved in it from the model and host sections. */
@@ -37,22 +37,15 @@ export async function renderVault(root: HTMLElement, say: (t: string) => void, c
       ev.preventDefault();
       guard('unlock', async () => (await vault.unlock(p.value), say('Unlocked for this browser session.')))();
     });
-    root.replaceChildren(el('p', { textContent: 'Your keys are locked. Enter your passphrase to use them in this browser session.' }), form);
+    // Without this, a forgotten passphrase could only be cleared by removing the extension.
+    const forgot = confirmButton('Forgot passphrase: erase saved keys', 'Click again to erase all keys and tokens', guard('erase the keys', async () => (await vault.reset(), say('All saved keys and tokens erased. Save them again to use a new passphrase.'))));
+    root.replaceChildren(el('p', { textContent: 'Your keys are locked. Enter your passphrase to use them in this browser session.' }), form, el('div', { className: 'actions' }, forgot));
     return;
   }
 
   const lock = el('button', { type: 'button', textContent: 'Lock keys now' });
   lock.addEventListener('click', guard('lock', async () => (await vault.lock(), say('Locked. Your passphrase is needed to use the keys again.'))));
-  const reset = el('button', { type: 'button', textContent: 'Delete all keys and tokens' });
-  let armed = false;
-  reset.addEventListener('click', () => {
-    if (!armed) {
-      armed = true;
-      reset.textContent = 'Click again to delete everything';
-      return;
-    }
-    guard('delete the keys', async () => (await vault.reset(), say('All keys and tokens deleted.')))();
-  });
+  const reset = confirmButton('Delete all keys and tokens', 'Click again to delete everything', guard('delete the keys', async () => (await vault.reset(), say('All keys and tokens deleted.'))));
   const mode = status === 'session-only' ? 'Memory only: keys are forgotten when Chrome closes.' : 'Keys are encrypted and unlocked for this browser session.';
   root.replaceChildren(el('p', { className: 'muted', textContent: mode }), el('div', { className: 'actions' }, ...(status === 'unlocked' ? [lock] : []), reset));
 }

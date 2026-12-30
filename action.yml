@@ -1,0 +1,81 @@
+name: RepoSpector review
+description: Reviews the pull request with your own model key and publishes the findings the verifier could not disprove as a comment-only review. Never approves, requests changes or merges.
+inputs:
+  github-token:
+    description: Token that may comment on the pull request (needs pull-requests write).
+    required: true
+  anthropic-api-key:
+    description: Anthropic API key. Give at least one model key.
+    required: false
+  openai-api-key:
+    description: OpenAI API key.
+    required: false
+  gemini-api-key:
+    description: Google Gemini API key.
+    required: false
+  provider:
+    description: anthropic, openai or gemini. Default is the first provider whose key is given.
+    required: false
+  model:
+    description: Review model id. Default is the provider's Balanced model.
+    required: false
+  verifier-provider:
+    description: Optional second provider whose model checks the findings.
+    required: false
+  verifier-model:
+    description: Model id for the second check.
+    required: false
+  post:
+    description: high (default; at or above the model's confidence cutoff, or scored 70+ where a check also reported a problem), verified or all.
+    required: false
+    default: high
+  max-inline:
+    description: Most inline comments; the rest are listed in the review body.
+    required: false
+    default: '5'
+  checks:
+    description: 'Optional. The repository''s own lint, type-check or test commands, one "name=command" per line (for example "tsc=npx tsc --noEmit"). They run in the workspace before the review, in a step that is given no token and no model key; a verified finding scored 70 or more with a problem reported within two lines of it is published too. The workspace must be a checkout of the pull request head (actions/checkout with ref set to github.event.pull_request.head.sha) with dependencies installed. These commands run code from the pull request in the same job as the review, and a job is not a sandbox: for pull requests from people you do not trust, leave this empty, or run "repospector-ci checks" in a separate job without secrets.'
+    required: false
+    default: ''
+  fail-on:
+    description: Fail the job when a verified finding has at least this impact (high or medium), or when the review could not check everything (an unreadable verifier reply, files left out). Empty means never.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Build RepoSpector
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --ignore-scripts --no-audit --no-fund && npm run build:ci
+    # The repository's own commands run pull request code, so this step gets no token and no key.
+    - name: Checks
+      if: ${{ inputs.checks != '' }}
+      shell: bash
+      env:
+        REPOSPECTOR_CHECKS: ${{ inputs.checks }}
+      run: node "$GITHUB_ACTION_PATH/packages/ci/dist/index.js" checks --out "$RUNNER_TEMP/repospector-checks.json"
+    - name: Review
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        REPOSPECTOR_PROVIDER: ${{ inputs.provider }}
+        REPOSPECTOR_MODEL: ${{ inputs.model }}
+        REPOSPECTOR_VERIFIER_PROVIDER: ${{ inputs.verifier-provider }}
+        REPOSPECTOR_VERIFIER_MODEL: ${{ inputs.verifier-model }}
+        HAS_CHECKS: ${{ inputs.checks != '' }}
+        POST: ${{ inputs.post }}
+        MAX_INLINE: ${{ inputs.max-inline }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      # Inputs reach the command only through environment variables, never by text substitution into the script.
+      run: |
+        args=(review --post "$POST" --max-inline "$MAX_INLINE")
+        if [ -n "$FAIL_ON" ]; then args+=(--fail-on "$FAIL_ON"); fi
+        if [ "$HAS_CHECKS" = "true" ]; then args+=(--checks-from "$RUNNER_TEMP/repospector-checks.json"); fi
+        node "$GITHUB_ACTION_PATH/packages/ci/dist/index.js" "${args[@]}"

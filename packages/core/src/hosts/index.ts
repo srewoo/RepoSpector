@@ -7,7 +7,7 @@ export { GitHubHost } from './github.js';
 export { GitLabHost } from './gitlab.js';
 export { pages, parseJsonStream } from './json.js';
 export { fetchClient, type FetchClientOptions } from './fetch-client.js';
-export { HostError, type ApiClient, type PostResult, type ReviewHost, type TargetInfo } from './types.js';
+export { HostError, type ApiClient, type PostHostOptions, type PostResult, type ReviewHost, type TargetInfo } from './types.js';
 
 export function hostFor(target: ReviewTarget, api: ApiClient): GitHubHost | GitLabHost {
   return target.kind === 'github' ? new GitHubHost(target, api) : new GitLabHost(target, api);

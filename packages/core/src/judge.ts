@@ -38,10 +38,18 @@ const severityRank = (f: Finding): number => SEVERITIES.indexOf(f.severity);
 
 const statusRank = (f: JudgedFinding): number => (f.status === 'verified' ? 0 : 1);
 
-/** Verified before suspected, then higher severity, higher confidence, earlier id for stable output. */
+/** The verifier's confidence (0-100 → 0-1) when it gave one, else the specialist's own. */
+const effectiveConfidence = (f: Finding, v: VerdictInput): number => (v.confidence !== undefined ? v.confidence / 100 : f.confidence);
+
+/**
+ * Verified before suspected; then the verifier's confidence when it scored the finding (ranking by it
+ * beat review order in the extension, PLAN.md 2026-11-22), else severity and confidence; earlier id last.
+ */
 function compare(a: JudgedFinding, b: JudgedFinding): number {
+  const scored = a.verdict.confidence !== undefined && b.verdict.confidence !== undefined;
   return (
     statusRank(a) - statusRank(b) ||
+    (scored ? b.confidence - a.confidence : 0) ||
     severityRank(a) - severityRank(b) ||
     b.confidence - a.confidence ||
     a.id.localeCompare(b.id, 'en', { numeric: true })
@@ -69,12 +77,13 @@ export function judge(findings: readonly Finding[], verdicts: readonly VerdictIn
   for (const f of findings) {
     const verdict = byId.get(f.id);
     if (!verdict) throw new Error(`missing verdict for ${f.id}`);
-    const expectedPrecision = opts.calibration?.expectedPrecision(f.category, f.confidence) ?? null;
+    const confidence = effectiveConfidence(f, verdict);
+    const expectedPrecision = opts.calibration?.expectedPrecision(f.category, confidence) ?? null;
     const passes =
       expectedPrecision === null
-        ? f.confidence >= (opts.minConfidence ?? DEFAULT_MIN_CONFIDENCE)
+        ? confidence >= (opts.minConfidence ?? DEFAULT_MIN_CONFIDENCE)
         : expectedPrecision >= (opts.minExpectedPrecision ?? DEFAULT_MIN_EXPECTED_PRECISION);
-    const lowConfidence = expectedPrecision === null ? `confidence ${f.confidence}` : `expected precision ${expectedPrecision}`;
+    const lowConfidence = expectedPrecision === null ? `confidence ${confidence}` : `expected precision ${expectedPrecision}`;
     const suspicion = !verdict.keep
       ? { reason: 'refuted' as const, detail: verdict.reason, label: `verifier: ${verdict.reason}` }
       : !passes
@@ -84,10 +93,11 @@ export function judge(findings: readonly Finding[], verdicts: readonly VerdictIn
       dropped.push({ id: f.id, reason: suspicion.reason, detail: suspicion.detail });
       continue;
     }
+    const scored = { ...f, confidence };
     candidates.push(
       suspicion
-        ? { ...f, verdict, expectedPrecision, status: 'suspected', suspectedBecause: suspicion.label }
-        : { ...f, verdict, expectedPrecision, status: 'verified' },
+        ? { ...scored, verdict, expectedPrecision, status: 'suspected', suspectedBecause: suspicion.label }
+        : { ...scored, verdict, expectedPrecision, status: 'verified' },
     );
   }
 

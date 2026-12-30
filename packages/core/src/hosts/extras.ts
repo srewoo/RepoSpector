@@ -167,7 +167,11 @@ export async function rulesAt(fileAt: (path: string, sha: string) => Promise<str
     RULE_FILES.map(async (p) => {
       try {
         return { p, text: (await fileAt(p, sha)).slice(0, MAX_RULE_FILE) };
-      } catch {
+      } catch (e) {
+        // Only "no such file" means no rules. A host error (500, rate limit, auth) must not read as
+        // "this team has no rules": the caller reports that the rules were not read.
+        const status = (e as { status?: unknown }).status;
+        if (typeof status === 'number' && status !== 404) throw e;
         return undefined;
       }
     }),

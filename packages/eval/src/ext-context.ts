@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { locateDefinitions, type ApiClient } from '@repospector/core';
 import { gatherRepoContext } from '@repospector/extension/repo-context';
-import type { RepoContext } from '@repospector/extension/engine';
+import type { RepoContext } from '@repospector/pipeline';
 import { GitRepo } from 'repospector-mcp/dist/git.js';
 import { GraphService } from 'repospector-mcp/dist/graph/service.js';
 import { prepareCheckout } from './checkout.js';

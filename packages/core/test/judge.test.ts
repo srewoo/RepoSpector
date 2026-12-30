@@ -87,6 +87,19 @@ describe('judge', () => {
     expect(r.kept.map((f) => f.id)).toEqual(['c', 'b', 'a']);
   });
 
+  it("ranks by the verifier's confidence when it gives one, over severity and the specialist's own guess", () => {
+    const withConf = (id: string, confidence: number): VerdictInput => ({ ...keep(id), confidence });
+    const r = judge(
+      [finding('a', { severity: 'high', confidence: 0.9, startLine: 1, endLine: 1 }), finding('b', { severity: 'low', confidence: 0.4, startLine: 20, endLine: 20 })],
+      [withConf('a', 30), withConf('b', 85)],
+    );
+    expect(r.kept.map((f) => [f.id, f.status])).toEqual([
+      ['b', 'verified'],
+      ['a', 'suspected'],
+    ]);
+    expect(r.kept[1]?.suspectedBecause).toBe('confidence 0.3');
+  });
+
   it('marks confidence as uncalibrated when no calibration table is given', () => {
     const r = judge([finding('f1')], [keep('f1')]);
     expect(r.kept[0]?.expectedPrecision).toBeNull();

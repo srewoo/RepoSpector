@@ -4,7 +4,7 @@ import { archivePlan, indexApiFields } from './graph/archive.js';
 import { idbCache } from './graph/cache.js';
 import { getRun, putRun, RUN_CHANNEL } from './pipeline/store.js';
 import { repoOf } from './review/feedback.js';
-import type { RunRecord } from './pipeline/engine.js';
+import type { RunRecord } from '@repospector/pipeline';
 import type { ActiveRunsReply } from './pipeline/messages.js';
 
 export interface ContextDeps {

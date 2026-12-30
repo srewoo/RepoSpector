@@ -203,6 +203,13 @@ try {
   await audit(o, 'options (set up)');
   await o.js("document.querySelector('details.advanced').open = true"); await sleep(200);
   await audit(o, 'options (advanced open)');
+  // The second pass that reads code from other files: off unless turned on, and the choice is stored.
+  check(/Off: each review reads the diff only/.test(await o.js("document.getElementById('repo-context').textContent")), 'reading code from other files: off by default');
+  await o.js("[...document.querySelectorAll('#repo-context button')].find(b => b.textContent === 'Turn on').click()"); await sleep(400);
+  check(/On: each review reads the repository/.test(await o.js("document.getElementById('repo-context').textContent")) && (await o.js("chrome.storage.local.get('repoContextPass').then(v => v.repoContextPass)")) === true, 'reading code from other files: turned on and stored');
+  await audit(o, 'options (repository pass on)');
+  await o.js("[...document.querySelectorAll('#repo-context button')].find(b => b.textContent === 'Turn off').click()"); await sleep(400);
+  check(/Off: each review reads the diff only/.test(await o.js("document.getElementById('repo-context').textContent")), 'reading code from other files: turned off again');
   await o.js("document.querySelector('details.advanced').open = false");
   await keyboard(o, 'options', 12);
   await o.js("[...document.querySelectorAll('#vault button')].find(b => b.textContent === 'Lock keys now').click()"); await sleep(800);

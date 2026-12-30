@@ -1,6 +1,6 @@
 import { MARKER_RE, postableHunks, type PostableHunks, type PostPlan } from '../post.js';
 import { pages } from './json.js';
-import { HostError, type ApiClient, type PostResult, type ReviewHost, type TargetInfo } from './types.js';
+import { HostError, type ApiClient, type PostHostOptions, type PostResult, type ReviewHost, type TargetInfo } from './types.js';
 
 type GitHubTarget = { readonly host: string; readonly owner: string; readonly repo: string; readonly number: number };
 
@@ -51,9 +51,10 @@ export class GitHubHost implements ReviewHost {
     return found;
   }
 
-  async post(plan: PostPlan, info: TargetInfo): Promise<PostResult> {
-    // No `event` field: the review stays PENDING until the author submits it on GitHub.
-    const body = { commit_id: info.headSha, body: plan.summary, comments: plan.inline.map((c) => ({ path: c.path, line: c.line, side: 'RIGHT', ...(c.startLine !== undefined ? { start_line: c.startLine, start_side: 'RIGHT' } : {}), body: c.body })) };
+  async post(plan: PostPlan, info: TargetInfo, opts: PostHostOptions = {}): Promise<PostResult> {
+    // No `event` field: the review stays PENDING until the author submits it on GitHub. With
+    // publish, `COMMENT` submits it at once without approving or requesting changes.
+    const body = { commit_id: info.headSha, ...(opts.publish ? { event: 'COMMENT' } : {}), body: plan.summary, comments: plan.inline.map((c) => ({ path: c.path, line: c.line, side: 'RIGHT', ...(c.startLine !== undefined ? { start_line: c.startLine, start_side: 'RIGHT' } : {}), body: c.body })) };
     const res = JSON.parse(await this.api.post(`${this.pr}/reviews`, body)) as { html_url?: string };
     return { posted: plan.inline.length, url: res.html_url ?? `https://${this.t.host}/${this.t.owner}/${this.t.repo}/pull/${this.t.number}`, failed: [] };
   }

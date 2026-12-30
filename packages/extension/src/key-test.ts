@@ -1,7 +1,7 @@
 import { fetchClient, HostError } from '@repospector/core';
-import { listModels, type ListedModel } from './providers/models.js';
-import { PRESETS } from './providers/presets.js';
-import { ProviderError, type ProviderId } from './providers/types.js';
+import { listModels, type ListedModel } from '@repospector/providers/models';
+import { PRESETS } from '@repospector/providers/presets';
+import { ProviderError, type ProviderId } from '@repospector/providers/types';
 import { apiBase, type HostSetting } from './settings.js';
 
 const PROVIDER_NAMES: Record<Exclude<ProviderId, 'ollama'>, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google' };

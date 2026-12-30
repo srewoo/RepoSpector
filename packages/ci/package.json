@@ -1,0 +1,15 @@
+{
+  "name": "repospector-ci",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RepoSpector review in CI: reviews a pull or merge request and publishes the findings as a comment-only review.",
+  "type": "module",
+  "bin": {
+    "repospector-ci": "dist/index.js"
+  },
+  "dependencies": {
+    "@repospector/core": "0.1.0",
+    "@repospector/pipeline": "0.1.0",
+    "@repospector/providers": "0.1.0"
+  }
+}

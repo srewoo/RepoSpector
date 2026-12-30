@@ -1,7 +1,7 @@
 // Publishes repospector-mcp to npm at the version in packages/mcp/package.json.
 //   npm run release:mcp              build, test, check, bundle, smoke-test the tarball, publish
 //   npm run release:mcp -- --dry-run every step except the publish
-// @repospector/core is a workspace package that is not on npm, so it is bundled into the published
+// @repospector/core and @repospector/pipeline are workspace packages that are not on npm, so they are bundled into the published
 // files; every other dependency stays a normal npm dependency. Nothing is published unless every check passes.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,12 +53,12 @@ step('building and testing');
 run('npm', ['run', 'build'], { cwd: repoRoot, stdio: 'inherit' });
 run('npm', ['test'], { cwd: repoRoot, stdio: 'inherit' });
 
-// 4. Bundle into pkg/: core inlined, other dependencies external.
+// 4. Bundle into pkg/: the workspace packages inlined (pipeline has no dependency besides core), others external.
 step('bundling');
 const out = join(here, 'pkg');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
-const deps = Object.fromEntries(Object.entries(pkg.dependencies).filter(([name]) => name !== '@repospector/core'));
+const deps = Object.fromEntries(Object.entries(pkg.dependencies).filter(([name]) => !name.startsWith('@repospector/')));
 const coreDeps = JSON.parse(readFileSync(join(repoRoot, 'packages/core/package.json'), 'utf8')).dependencies ?? {};
 for (const [name, range] of Object.entries(coreDeps)) if (!(name in deps)) deps[name] = range;
 await build({
@@ -123,5 +123,5 @@ if (dryRun) {
   process.exit(0);
 }
 step(`publishing ${pkg.name}@${version} to npm`);
-run('npm', ['publish', tarball, '--access', 'public'], { stdio: 'inherit' });
+run('npm', ['publish', tarball, '--access', 'public'], { stdio: 'inherit', env: { ...process.env, REPOSPECTOR_RELEASE: '1' } });
 console.log(`\nPublished ${pkg.name}@${version} from commit ${commit}.\nOptional: tag it with  git tag mcp-v${version} && git push origin mcp-v${version}`);

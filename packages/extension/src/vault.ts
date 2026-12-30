@@ -1,7 +1,8 @@
 /**
  * Encrypted store for model keys and git tokens.
  *
- * At rest (chrome.storage.local): AES-GCM-256 ciphertext per secret, each with a fresh 96-bit nonce,
+ * At rest (chrome.storage.local): AES-GCM-256 ciphertext per secret, each with a fresh 96-bit nonce
+ * and the secret's name as additional data (ciphertext moved to another name does not decrypt),
  * under a key derived from the user's passphrase with PBKDF2-SHA-256. The passphrase is never stored.
  * Unlocked (chrome.storage.session: memory only, extension pages only, gone when the browser closes):
  * the derived key. Session-only mode keeps the secrets themselves in session storage and nothing on disk.
@@ -98,7 +99,7 @@ export class Vault {
     const mem = await this.sessionSecrets();
     if (mem) return this.session.set({ [SESSION_SECRETS]: { ...mem, [name]: value } });
     const vault = await this.requireStored();
-    await this.local.set({ [LOCAL_KEY]: { ...vault, items: { ...vault.items, [name]: await seal(await this.key(), value) } } });
+    await this.local.set({ [LOCAL_KEY]: { ...vault, items: { ...vault.items, [name]: await seal(await this.key(), value, name) } } });
   }
 
   async getSecret(name: string): Promise<string | undefined> {
@@ -107,12 +108,29 @@ export class Vault {
     const vault = await this.requireStored();
     const sealed = vault.items[name];
     if (!sealed) return undefined;
+    return this.decrypt(name, sealed);
+  }
+
+  private async decrypt(name: string, sealed: Sealed): Promise<string> {
+    const key = await this.key();
     try {
-      return await open(await this.key(), sealed);
-    } catch (e) {
-      if (e instanceof VaultError) throw e;
-      throw new VaultError('could not decrypt; the stored secret was changed or the vault is damaged');
+      return await open(key, sealed, name);
+    } catch {
+      // Saved before names were bound: read it once without, then bind it.
+      const value = await open(key, sealed).catch(() => {
+        throw new VaultError('could not decrypt; the stored secret was changed or the vault is damaged');
+      });
+      const bound = await seal(key, value, name);
+      await this.rebind(name, sealed, bound).catch((e: unknown) => console.warn('[repospector] could not re-encrypt a saved secret:', e));
+      return value;
     }
+  }
+
+  /** Replaces one ciphertext, unless it was changed meanwhile. */
+  private async rebind(name: string, from: Sealed, to: Sealed): Promise<void> {
+    const vault = await this.requireStored();
+    if (vault.items[name]?.ct !== from.ct) return;
+    await this.local.set({ [LOCAL_KEY]: { ...vault, items: { ...vault.items, [name]: to } } });
   }
 
   async removeSecret(name: string): Promise<void> {
@@ -169,12 +187,14 @@ export class Vault {
   }
 }
 
-async function seal(key: CryptoKey, text: string): Promise<Sealed> {
+const gcm = (iv: Uint8Array<ArrayBuffer>, name: string | undefined): AesGcmParams => ({ name: 'AES-GCM', iv, ...(name ? { additionalData: utf8.encode(name) } : {}) });
+
+async function seal(key: CryptoKey, text: string, name?: string): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  return { iv: b64(iv), ct: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, utf8.encode(text))) };
+  return { iv: b64(iv), ct: b64(await crypto.subtle.encrypt(gcm(iv, name), key, utf8.encode(text))) };
 }
 
-async function open(key: CryptoKey, sealed: Sealed): Promise<string> {
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(sealed.iv) }, key, unb64(sealed.ct));
+async function open(key: CryptoKey, sealed: Sealed, name?: string): Promise<string> {
+  const plain = await crypto.subtle.decrypt(gcm(unb64(sealed.iv), name), key, unb64(sealed.ct));
   return new TextDecoder().decode(plain);
 }

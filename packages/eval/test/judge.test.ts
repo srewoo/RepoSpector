@@ -54,6 +54,14 @@ describe('judgeReview', () => {
     expect(llm.calls).toBe(0);
   });
 
+  it('puts a claim with replacement patterns into the prompt as written', async () => {
+    const prompts: string[] = [];
+    const llm: LlmClient = { complete: async (p) => (prompts.push(p), { text: '{"match":false}', costUsd: 0, turns: 1 }) };
+    await judgeReview(["golden $' {candidate}"], ['uses $& and $` here'], llm, 'm');
+    expect(prompts[0]).toContain("(the issue we're looking for):\ngolden $' {candidate}\n");
+    expect(prompts[0]).toContain("(from the tool's review):\nuses $& and $` here\n");
+  });
+
   it('reports judge errors separately', async () => {
     const broken: LlmClient = { complete: async () => ({ text: 'nonsense', costUsd: 0, turns: 1 }) };
     const r = await judgeReview(['a'], ['b'], broken, 'm');

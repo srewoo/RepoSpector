@@ -1,22 +1,44 @@
 import { GraphStartSchema, MAX_DOWNLOAD_BYTES, type GraphEvent, type GraphJob, type GraphStart, type LocateReply, type LocateRequest } from '../graph/messages.js';
 import type { FindingContext } from '@repospector/core';
-import type { ContextState, RunRecord } from './engine.js';
-import { StartMessageSchema, type ActiveRunsReply } from './messages.js';
+import type { ContextState, RunRecord } from '@repospector/pipeline';
+import { fromExtensionPage } from '../sender.js';
+import { recordFailure } from './failed-run.js';
+import { StartMessageSchema, type ActiveRunsReply, type StartMessage } from './messages.js';
 import { getRun, putRun, RUN_CHANNEL } from './store.js';
 
 /**
  * Offscreen document (reason: WORKERS). Hosts the review worker so a review keeps running when the
- * side panel closes or Chrome stops the service worker. Accepts messages only from this extension.
+ * side panel closes or Chrome stops the service worker. Accepts messages only from extension pages.
  */
-const worker = new Worker('worker.js', { type: 'module' });
-const active = new Set<string>();
+/** The request behind each running job: what is needed to record a failure if the worker crashes. */
+const active = new Map<string, StartMessage>();
+let worker: Worker | undefined;
 
-worker.onmessage = (ev: MessageEvent<{ type: string; runId: string } | LocateRequest>) => {
-  const m = ev.data;
-  if (m.type === 'locate') return locate(m as LocateRequest);
-  if (m.type === 'started') active.add((m as { runId: string }).runId);
-  if (m.type === 'finished') active.delete((m as { runId: string }).runId);
-};
+function reviewWorker(): Worker {
+  if (worker) return worker;
+  const w = new Worker('worker.js', { type: 'module' });
+  w.onmessage = (ev: MessageEvent<{ type: string; runId: string } | LocateRequest>) => {
+    const m = ev.data;
+    if (m.type === 'locate') return locate(m as LocateRequest);
+    if (m.type === 'finished') active.delete((m as { runId: string }).runId);
+  };
+  w.onerror = (e) => crashed(e.message || 'the review process crashed');
+  worker = w;
+  return w;
+}
+
+/** A crashed worker never reports 'finished': free its runs so Resume works, and say what happened. */
+function crashed(reason: string): void {
+  const lost = [...active.values()];
+  active.clear();
+  worker?.terminate();
+  worker = undefined; // the next review starts a new one, so a worker that cannot load does not loop
+  const save = async (run: RunRecord): Promise<void> => {
+    await putRun(run);
+    channel.postMessage({ runId: run.id });
+  };
+  for (const m of lost) recordFailure(m, reason, { getRun, save }).catch((e: unknown) => console.error('[repospector] record the crash:', e));
+}
 
 /**
  * Repository-context pass: the review worker asks where the names the diff calls are defined. The
@@ -27,7 +49,7 @@ function locate(req: LocateRequest): void {
   const w = new Worker('graph-worker.js');
   const reply = (r: LocateReply): void => {
     w.terminate();
-    worker.postMessage(r);
+    worker?.postMessage(r);
   };
   w.onmessage = (ev: MessageEvent<GraphEvent>) => {
     const e = ev.data;
@@ -75,10 +97,11 @@ function buildGraph(m: GraphStart): void {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (sender.id !== chrome.runtime.id) return false;
+  // Every message here reads run state or spends the user's keys and tokens.
+  if (!fromExtensionPage(sender)) return false;
   const m = message as { type?: unknown };
   if (m.type === 'review:active') {
-    reply({ active: [...active] } satisfies ActiveRunsReply);
+    reply({ active: [...active.keys()] } satisfies ActiveRunsReply);
     return false;
   }
   if (m.type === 'graph:active') {
@@ -93,8 +116,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (m.type === 'review:start') {
     const parsed = StartMessageSchema.safeParse(message);
     if (!parsed.success || active.has(parsed.data.runId)) return false;
-    active.add(parsed.data.runId);
-    worker.postMessage(parsed.data);
+    active.set(parsed.data.runId, parsed.data);
+    reviewWorker().postMessage(parsed.data);
   }
   return false;
 });

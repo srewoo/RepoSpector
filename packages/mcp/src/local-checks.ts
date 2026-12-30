@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveReadableSync } from './safe-path.js';
 
 /**
  * The repository's own lint, type-check and test commands, found in its config files. RepoSpector
@@ -17,9 +18,9 @@ const MAX_CHECKS = 6;
 const SCRIPT_NAMES = ['lint', 'typecheck', 'type-check', 'check-types', 'test'] as const;
 
 function read(root: string, file: string): string | undefined {
-  const p = join(root, file);
+  const real = resolveReadableSync(root, file);
   try {
-    return existsSync(p) ? readFileSync(p, 'utf8').slice(0, 200_000) : undefined;
+    return real ? readFileSync(real, 'utf8').slice(0, 200_000) : undefined;
   } catch {
     return undefined;
   }

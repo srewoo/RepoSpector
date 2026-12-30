@@ -27,7 +27,7 @@ export async function createContextServer(opts: { root: string; head: string; ca
     {
       description:
         'Where an identifier (function, method, class, field) is defined and used in this repository at the pull request head: definitions with their body, calls with the calling function, and subclasses. Use it when the correctness of the diff depends on code outside it.',
-      inputSchema: { symbol: z.string().regex(/^[A-Za-z_$][\w$]{0,199}$/, 'an identifier such as getUser or get_user') },
+      inputSchema: z.strictObject({ symbol: z.string().regex(/^[A-Za-z_$][\w$]{0,199}$/, 'an identifier such as getUser or get_user') }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ symbol }) => {

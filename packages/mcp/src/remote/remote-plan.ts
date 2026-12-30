@@ -2,7 +2,7 @@ import { definitionsText, isSecretPath, isSkippablePath, locateDefinitions, pars
 import { extractSymbols } from '../graph/parser.js';
 import { assemblePlan, type ReviewPlan } from '../plan.js';
 import type { PlanDefinitions } from '../repo-definitions.js';
-import { definitionNames, IntakeError, neededFiles, type Intake } from './intake.js';
+import { definitionNames, headLinesFromDiff, IntakeError, neededFiles, type Intake } from './intake.js';
 import type { MemorySource } from './memory-source.js';
 
 /** Same cap as the local and extension paths. */
@@ -36,14 +36,34 @@ export async function providedDefinitions(reviewed: string, source: MemorySource
   return { text, summary: { used: used.length, indexedFiles: parsed.size, note } };
 }
 
-/** The plan for a pull/merge request fetched through the agent's MCP tools. Refuses until the changed files are provided. */
-export async function buildRemotePlan(intake: Intake, depth: Depth): Promise<ReviewPlan> {
+/**
+ * Stores each diff-only file (a changed file too large to provide whole) from its diff hunks.
+ * Only changed files not yet provided qualify; anything else is refused so nothing is silently dropped.
+ */
+function storeDiffOnly(intake: Intake, diff: string, paths: readonly string[]): void {
+  const needed = new Set(neededFiles(diff));
+  for (const path of paths) {
+    if (!needed.has(path)) throw new IntakeError(`diffOnly: ${path} is not a changed file that needs content`);
+    if (intake.source.has(path)) continue;
+    const refused = intake.source.setPartial(path, headLinesFromDiff(diff, path));
+    if (refused) throw new IntakeError(`diffOnly: ${path}: ${refused}`);
+  }
+}
+
+/**
+ * The plan for a pull/merge request fetched through the agent's MCP tools. Refuses until every changed
+ * file is provided, or listed in diffOnly (too large to provide: reviewed from its diff hunks only).
+ */
+export async function buildRemotePlan(intake: Intake, depth: Depth, diffOnly: readonly string[] = []): Promise<ReviewPlan> {
   const pr = intake.pr;
   if (!pr) throw new IntakeError('call provide_pr first, with the pull request data from your GitHub/GitLab MCP tools');
-  const missing = neededFiles(pr.diff).filter((p) => !intake.source.has(p));
+  const missing = neededFiles(pr.diff).filter((p) => !intake.source.has(p) && !diffOnly.includes(p));
   if (missing.length) {
-    throw new IntakeError(`provide the head-commit content of ${missing.length} changed file(s) first: ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ', …' : ''}`);
+    throw new IntakeError(
+      `provide the head-commit content of ${missing.length} changed file(s) first: ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ', …' : ''}. A file too large to pass through a tool call can be listed in diffOnly instead; it is then reviewed from its diff hunks only.`,
+    );
   }
+  storeDiffOnly(intake, pr.diff, diffOnly);
   return assemblePlan({
     baseSha: pr.baseSha,
     head: pr.headSha,
@@ -54,7 +74,10 @@ export async function buildRemotePlan(intake: Intake, depth: Depth): Promise<Rev
     definitions: (reviewed) => providedDefinitions(reviewed, intake.source),
     remote: { url: intake.url, diff: pr.diff },
     refText: `${pr.title}\n${pr.body}`,
+    title: pr.title,
+    description: pr.body,
     refHost: intake.target.host,
+    diffOnly: neededFiles(pr.diff).filter((p) => intake.source.isPartial(p)),
     ...(pr.changedSince ? { onlyFiles: { since: pr.changedSince.sha, files: pr.changedSince.files } } : {}),
   });
 }

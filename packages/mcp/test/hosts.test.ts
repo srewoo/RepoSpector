@@ -70,7 +70,7 @@ describe('GitLab host', () => {
   const routes: [RegExp, unknown][] = [
     [new RegExp(`^glab api --hostname gitlab\\.example\\.com ${enc}$`), { sha: 'abc', diff_refs: { base_sha: 'b', start_sha: 's', head_sha: 'abc' } }],
     [new RegExp(`${enc}/diffs`), '[{"old_path":"src/a.ts","new_path":"src/a.ts","diff":"@@ -1,2 +1,3 @@\\n a\\n+b\\n c\\n"}]'],
-    [new RegExp(`${enc}/draft_notes$`), [{ note: 'd <!-- repospector:fp-draft -->' }]],
+    [new RegExp(`${enc}/draft_notes(\\?per_page=100)?$`), [{ note: 'd <!-- repospector:fp-draft -->' }]],
     [new RegExp(`${enc}/notes`), '[{"body":"n"}][{"body":"<!-- repospector:fp-note -->"}]'],
     [new RegExp(`--method POST ${enc}/draft_notes`), { id: 9 }],
   ];

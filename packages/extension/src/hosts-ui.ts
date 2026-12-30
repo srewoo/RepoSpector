@@ -1,4 +1,5 @@
 import { button, el } from './dom.js';
+import { disconnectHost, tokenName } from './host-disconnect.js';
 import { canUseSecrets, vault } from './keys-ui.js';
 import { message, protection, statusLine, unlockBlock } from './secret-ui.js';
 import { hostOrigins, normalizeOrigin, type HostSetting } from './settings.js';
@@ -9,7 +10,6 @@ import type { VaultStatus } from './vault.js';
 const DEFAULT_ORIGIN = { github: 'https://github.com', gitlab: 'https://gitlab.com' } as const;
 const kindName = (k: HostSetting['kind']): string => (k === 'github' ? 'GitHub' : 'GitLab');
 const shortOrigin = (o: string): string => o.replace(/^https:\/\//, '');
-const tokenName = (h: HostSetting): string => `host:${h.origin}`;
 /** Last check result per host ("Token works: signed in as …"), kept while the page is open. */
 const lastCheck = new Map<string, string>();
 /** Hosts whose token form is open (Add token / Replace token). */
@@ -99,23 +99,16 @@ function hostRow(h: HostSetting, hasToken: boolean, env: Env): HTMLLIElement {
   } else if (canUseSecrets(env.status) || env.status === 'none') {
     buttons.push(named(button('Add token', () => (editing.add(h.origin), env.rerender())), 'Add token'));
   }
-  buttons.push(named(button('Disconnect', () => void disconnectHost(h, env.say).then(env.rerender, (e: unknown) => env.say(message(e)))), 'Disconnect'));
+  const disconnect = async (): Promise<void> => {
+    const said = await disconnectHost(h, { vault, loadHosts, saveHosts, release: (origins) => chrome.permissions.remove({ origins }) });
+    lastCheck.delete(h.origin);
+    editing.delete(h.origin);
+    env.say(said);
+    env.rerender();
+  };
+  buttons.push(named(button('Disconnect', () => void disconnect().catch((e: unknown) => env.say(message(e)))), 'Disconnect'));
   const form = editing.has(h.origin) ? tokenForm(h, env, status) : [];
   return el('li', {}, el('div', { className: 'row-head' }, el('span', { textContent: label }), el('span', { className: 'row-buttons' }, ...buttons)), status.node, ...form);
-}
-
-/** Removes the host, its token, and the Chrome permission no other host still needs. */
-async function disconnectHost(h: HostSetting, say: (t: string) => void): Promise<void> {
-  const rest = (await loadHosts()).filter((x) => x.origin !== h.origin);
-  await saveHosts(rest);
-  if (canUseSecrets(await vault.status())) await vault.removeSecret(tokenName(h)).catch(() => undefined);
-  lastCheck.delete(h.origin);
-  editing.delete(h.origin);
-  const stillUsed = new Set(rest.flatMap(hostOrigins));
-  const release = hostOrigins(h).filter((o) => !stillUsed.has(o));
-  // The host and token are gone either way; failing to release the permission is not worth an error.
-  const released = release.length === 0 || (await chrome.permissions.remove({ origins: release }).catch(() => false));
-  say(`Disconnected ${shortOrigin(h.origin)} and removed its token${released ? ' and Chrome permission' : ''}.`);
 }
 
 /** The "connect a new host" form: service, address, optional token, one Check and connect button. */

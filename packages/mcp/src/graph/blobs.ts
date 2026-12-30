@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 
 /** Upper bound on content read through one cat-file process, so memory stays bounded. */
 const BATCH_BYTES = 32 * 1024 * 1024;
+const BATCH_TIMEOUT_MS = 120_000;
 
 /**
  * Reads blobs by id through `git cat-file --batch`, one process per batch instead of one per
@@ -25,7 +26,7 @@ export async function* readBlobs(root: string, blobs: readonly { blob: string; s
 
 function catBatch(root: string, blobs: readonly string[]): Promise<[string, string][]> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', ['-C', root, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+    const child = spawn('git', ['-C', root, 'cat-file', '--batch'], { timeout: BATCH_TIMEOUT_MS, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
     const chunks: Buffer[] = [];
     child.stdout.on('data', (d: Buffer) => chunks.push(d));
     child.on('error', reject);
